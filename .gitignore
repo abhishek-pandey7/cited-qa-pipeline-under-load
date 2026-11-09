@@ -1,0 +1,24 @@
+# Secrets: the Groq key must never be committed or submitted
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Downloaded papers and derived indexes (re-fetchable)
+data/papers/*.pdf
+data/index/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
