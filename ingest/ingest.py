@@ -1,0 +1,766 @@
+"""Parse the library PDFs into typed elements, then cut them into chunks.
+
+Stage 1, parse (independent of chunk settings). Each page becomes elements
+of type heading, body, caption, table, equation or bibliography. Text that
+is removed is kept as type "dropped" with a reason, so nothing disappears
+silently: figure-internal text, running heads, page numbers and margin
+stamps. Output: <out>/elements.jsonl.
+
+Stage 2, chunk (once per setting). Body and bibliography text is packed into
+pieces of at most --size tokens, with up to --overlap tokens carried over.
+Breaks fall only between sentences. Inside an over-long sentence, a break
+falls only at a space with no number on either side. A table and its caption
+form one chunk, unless the table is too big, in which case it is split
+by rows and every part repeats the caption and header. Figure captions and
+equations are their own chunks. A chunk never crosses a section boundary.
+Output: <out>/s<size>-o<overlap>/chunks.jsonl.
+
+    python -I ingest/ingest.py                       # 512-token pieces, 64 overlap
+    python -I ingest/ingest.py --size 256 --overlap 32
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import re
+import statistics
+import sys
+import unicodedata
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import fitz  # PyMuPDF
+
+try:
+    import tiktoken
+
+    _ENC = tiktoken.get_encoding("o200k_base")
+    TOKENIZER = "tiktoken o200k_base"
+
+    def count_tokens(s: str) -> int:
+        return len(_ENC.encode(s, disallowed_special=()))
+except Exception:  # not installed, or the encoding can't be fetched
+    TOKENIZER = "chars/4 estimate"
+
+    def count_tokens(s: str) -> int:
+        return max(1, len(s) // 4)
+
+
+LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"}
+MATH_FONT = re.compile(r"^(CMMI|CMSY|CMEX|MSBM|MSAM|EUFM|EUSM|RSFS|txsys|txmia|txex|LibertineMath)|Math", re.I)
+BOLD_FONT = re.compile(r"Bold|-Medi|Semi[Bb]old|SemiBol|^CMBX|TB$|TBI$|Black|Heavy")
+CAPTION = re.compile(r"^(Figure|Fig\.|Table)\s+([A-Z]?\d+)\s*[:.]")
+NUM_HEAD = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3}|[A-H](?:\.\d{1,2}){0,3})\.?\s+([A-Z][\w(].{0,110})$")
+UNNUM_HEAD = re.compile(r"^(Abstract|References|Bibliography|Acknowledg(?:e)?ments?|Appendix(?:\s+[A-Z])?(?:[:.]?\s+\S.*)?)$")
+EQNUM = re.compile(r"\(\d{1,3}[a-z]?\)")
+MATH_SYM = re.compile(r"[=≤≥∑∏∫√∈∀∃⊤→←↦≈∝×∥∼]")
+
+
+def normalize(s: str) -> str:
+    out = []
+    for ch in s:
+        if ch in LIGATURES:
+            out.append(LIGATURES[ch])
+        elif 0x1D400 <= ord(ch) <= 0x1D7FF:  # mathematical italic etc. -> plain letters
+            out.append(unicodedata.normalize("NFKC", ch))
+        elif ch in "   ":
+            out.append(" ")
+        elif ch in "​­":
+            continue
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+# ---------------------------------------------------------------- page model
+
+
+@dataclass
+class Row:
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    text: str
+    size: float
+    bold_start: bool
+    bold_chars: int
+    math_chars: int
+    chars: int
+
+
+@dataclass
+class Block:
+    page: int
+    rows: list[Row]
+    x0: float = 0
+    y0: float = 0
+    x1: float = 0
+    y1: float = 0
+    kind: str = ""  # assigned during classification
+    subtype: str = ""
+    extra: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.refresh()
+
+    def refresh(self):
+        if self.rows:
+            self.x0 = min(r.x0 for r in self.rows)
+            self.y0 = min(r.y0 for r in self.rows)
+            self.x1 = max(r.x1 for r in self.rows)
+            self.y1 = max(r.y1 for r in self.rows)
+
+    @property
+    def raw_text(self) -> str:
+        return " ".join(r.text for r in self.rows)
+
+    @property
+    def n_words(self) -> int:
+        return len(self.raw_text.split())
+
+    @property
+    def size(self) -> float:
+        return max(r.size for r in self.rows)
+
+    @property
+    def math_ratio(self) -> float:
+        chars = sum(r.chars for r in self.rows)
+        return sum(r.math_chars for r in self.rows) / chars if chars else 0.0
+
+    @property
+    def bbox(self) -> list[float]:
+        return [round(self.x0, 1), round(self.y0, 1), round(self.x1, 1), round(self.y1, 1)]
+
+    @property
+    def yc(self) -> float:
+        return (self.y0 + self.y1) / 2
+
+
+def span_is_math(span: dict, body_font: str) -> bool:
+    f = span["font"]
+    if MATH_FONT.search(f):
+        return True
+    # Computer Modern roman is math in a Times paper, but body text in a CM paper.
+    return f.startswith("CMR") and not body_font.startswith("CMR")
+
+
+def rows_from_lines(lines: list[dict], body_font: str) -> list[Row]:
+    """Group a block's lines into visual rows and join each row left to right."""
+    items = []
+    for l in lines:
+        spans = [s for s in l["spans"] if s["text"]]
+        if not spans:
+            continue
+        x0, y0, x1, y1 = l["bbox"]
+        items.append((x0, y0, x1, y1, spans))
+    items.sort(key=lambda it: ((it[1] + it[3]) / 2, it[0]))
+    groups: list[list] = []
+    for it in items:
+        h = it[3] - it[1]
+        if groups:
+            g = groups[-1]
+            gy0, gy1 = min(i[1] for i in g), max(i[3] for i in g)
+            overlap = min(gy1, it[3]) - max(gy0, it[1])
+            if overlap >= 0.5 * min(h, gy1 - gy0):
+                g.append(it)
+                continue
+        groups.append([it])
+    rows = []
+    for g in groups:
+        g.sort(key=lambda it: it[0])
+        parts, prev_x1 = [], None
+        size = 0.0
+        bold_chars = math_chars = chars = 0
+        for x0, y0, x1, y1, spans in g:
+            text = normalize("".join(s["text"] for s in spans))
+            if prev_x1 is not None and x0 - prev_x1 > 1.0 and parts and not parts[-1].endswith(" "):
+                parts.append(" ")
+            parts.append(text)
+            prev_x1 = x1
+            for s in spans:
+                n = len(s["text"].strip())
+                chars += n
+                size = max(size, s["size"])
+                if s["flags"] & 16 or BOLD_FONT.search(s["font"]):
+                    bold_chars += n
+                if span_is_math(s, body_font):
+                    math_chars += n
+        first = g[0][4][0]
+        rows.append(Row(
+            x0=min(i[0] for i in g), y0=min(i[1] for i in g), x1=max(i[2] for i in g), y1=max(i[3] for i in g),
+            text=re.sub(r"\s+", " ", "".join(parts)).strip(), size=size,
+            bold_start=bool(first["flags"] & 16 or BOLD_FONT.search(first["font"])),
+            bold_chars=bold_chars, math_chars=math_chars, chars=chars,
+        ))
+    return [r for r in rows if r.text]
+
+
+@dataclass
+class DocStats:
+    body_size: float
+    body_font: str
+    left: float
+    right: float
+    height: float
+
+    @property
+    def col_width(self) -> float:
+        return self.right - self.left
+
+
+def doc_stats(doc: fitz.Document) -> DocStats:
+    sizes, fonts = collections.Counter(), collections.Counter()
+    for page in doc:
+        for b in page.get_text("dict")["blocks"]:
+            for l in b.get("lines", []):
+                for s in l["spans"]:
+                    n = len(s["text"].strip())
+                    sizes[round(s["size"], 1)] += n
+                    fonts[s["font"]] += n
+    body_size = sizes.most_common(1)[0][0]
+    body_font = fonts.most_common(1)[0][0]
+    xs0, xs1 = [], []
+    for page in doc:
+        for b in page.get_text("dict")["blocks"]:
+            for l in b.get("lines", []):
+                if l["spans"] and abs(l["spans"][0]["size"] - body_size) < 0.6 and l["bbox"][2] - l["bbox"][0] > 200:
+                    xs0.append(l["bbox"][0])
+                    xs1.append(l["bbox"][2])
+    xs0.sort()
+    xs1.sort()
+    left = xs0[len(xs0) // 20] if xs0 else 72
+    right = xs1[len(xs1) * 19 // 20] if xs1 else doc[0].rect.width - 72
+    return DocStats(body_size, body_font, left, right, doc[0].rect.height)
+
+
+def margin_key(text: str) -> str:
+    return re.sub(r"\d+", "#", text.strip().lower())
+
+
+def running_heads(doc: fitz.Document, st: DocStats) -> set[str]:
+    """Texts that sit in the top or bottom margin on at least 3 pages."""
+    seen = collections.defaultdict(set)
+    for pno, page in enumerate(doc):
+        for b in page.get_text("dict")["blocks"]:
+            for l in b.get("lines", []):
+                y0, y1 = l["bbox"][1], l["bbox"][3]
+                if y1 < 0.08 * st.height or y0 > 0.92 * st.height:
+                    t = "".join(s["text"] for s in l["spans"])
+                    if t.strip():
+                        seen[margin_key(t)].add(pno)
+    return {k for k, pages in seen.items() if len(pages) >= 3}
+
+
+# ------------------------------------------------------------ classification
+
+
+def is_prose(b: Block, st: DocStats) -> bool:
+    wide = sum(1 for r in b.rows if r.x1 - r.x0 >= 0.55 * st.col_width)
+    return b.n_words >= 12 and wide >= 2 and b.math_ratio < 0.3
+
+
+def heading_of(b: Block, st: DocStats) -> tuple[str, str] | None:
+    """(number, title) if the block is a section heading."""
+    if len(b.rows) > 2 or not b.rows[0].bold_start or b.size < 0.85 * st.body_size:
+        return None
+    text = " ".join(r.text for r in b.rows).strip()
+    if len(text) > 120:
+        return None
+    if m := NUM_HEAD.match(text):
+        return m.group(1), m.group(2).strip()
+    if UNNUM_HEAD.match(text):
+        return "", text
+    return None
+
+
+def is_footnote(b: Block, st: DocStats, prose_bottom: float) -> bool:
+    return (b.size <= st.body_size - 0.6 and b.y0 > 0.55 * st.height
+            and b.y0 >= prose_bottom - 2 and len(b.rows[0].text) > 3)
+
+
+def is_mathish(b: Block, st: DocStats) -> bool:
+    text = b.raw_text.strip()
+    if EQNUM.fullmatch(text):
+        return True
+    if b.kind or is_prose(b, st):
+        return False
+    if b.math_ratio >= 0.35 and b.n_words < 40:
+        return True
+    centered = b.x0 > st.left + 25
+    return centered and b.n_words <= 25 and bool(MATH_SYM.search(text))
+
+
+def x_overlaps(b: Block, lo: float, hi: float) -> bool:
+    return min(b.x1, hi) - max(b.x0, lo) > 0
+
+
+def caption_region(cap: Block, blocks: list[Block], kind: str, st: DocStats) -> tuple[list[Block], str]:
+    """Blocks that belong to a table or figure: walk away from the caption
+    until a prose paragraph, heading, another caption or footnote."""
+    free = [b for b in blocks if b is not cap and not b.kind and x_overlaps(b, st.left - 5, st.right + 5)]
+    below = sorted((b for b in free if b.y0 >= cap.y1 - 2), key=lambda b: b.y0)
+    above = sorted((b for b in free if b.y1 <= cap.y0 + 2), key=lambda b: -b.y1)
+
+    def take(seq):
+        got = []
+        for b in seq:
+            if is_prose(b, st) or b.extra.get("heading") or b.extra.get("caption") or b.subtype == "footnote":
+                break
+            got.append(b)
+        return got
+
+    down, up = take(below), take(above)
+    if kind == "Table":  # LaTeX tables usually carry the caption on top
+        return (down, "below") if down else (up, "above")
+    return (up, "above") if up else (down, "below")
+
+
+def table_rows(page: fitz.Page, region: fitz.Rect, exclude: list[fitz.Rect]) -> list[list[str]]:
+    """Rebuild rows from words: cluster by vertical centre, split cells at wide gaps."""
+    words = []
+    for x0, y0, x1, y1, t, *_ in page.get_text("words"):
+        c = fitz.Point((x0 + x1) / 2, (y0 + y1) / 2)
+        if c in region and not any(c in r for r in exclude):
+            words.append((x0, y0, x1, y1, normalize(t)))
+    words.sort(key=lambda w: ((w[1] + w[3]) / 2, w[0]))
+    rows: list[dict] = []
+    for w in words:
+        yc, h = (w[1] + w[3]) / 2, w[3] - w[1]
+        if rows and abs(yc - rows[-1]["yc"]) <= 0.45 * max(h, rows[-1]["h"]):
+            r = rows[-1]
+            r["words"].append(w)
+            r["yc"] = sum((x[1] + x[3]) / 2 for x in r["words"]) / len(r["words"])
+        else:
+            rows.append({"yc": yc, "h": h, "words": [w]})
+    out = []
+    for r in rows:
+        ws = sorted(r["words"], key=lambda w: w[0])
+        cells = [[ws[0]]]
+        for prev, w in zip(ws, ws[1:]):
+            if w[0] - prev[2] > max(6.0, 0.8 * (w[3] - w[1])):
+                cells.append([w])
+            else:
+                cells[-1].append(w)
+        out.append([" ".join(x[4] for x in c) for c in cells])
+    return out
+
+
+# ------------------------------------------------------------------- parsing
+
+
+@dataclass
+class Element:
+    id: str
+    paper_id: str
+    page: int
+    bbox: list[float]
+    type: str  # heading, body, caption, table, equation, bibliography, dropped
+    text: str
+    subtype: str = ""
+    section: str = ""
+    section_path: list[str] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)
+
+
+def join_rows(texts: list[str], vocab: set[str]) -> str:
+    """Join visual rows. A trailing hyphen is dropped only when the joined word
+    appears unhyphenated elsewhere in the paper; otherwise it is kept."""
+    out = ""
+    for t in texts:
+        if not out:
+            out = t
+            continue
+        m = re.search(r"([A-Za-z]+)-$", out)
+        n = re.match(r"([a-z]+)", t)
+        if m and n:
+            joined = (m.group(1) + n.group(1)).lower()
+            out = out[:-1] + t if joined in vocab else out + t
+        else:
+            out = out + " " + t
+    return out
+
+
+def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
+    doc = fitz.open(path)
+    st = doc_stats(doc)
+    heads = running_heads(doc, st)
+    stats = collections.Counter()
+
+    pages: list[tuple[fitz.Page, list[Block], list[fitz.Rect], list[Block]]] = []
+    for pno, page in enumerate(doc, start=1):
+        d = page.get_text("dict", sort=True)
+        blocks, images, dropped = [], [], []
+        for b in d["blocks"]:
+            if b["type"] == 1:
+                images.append(fitz.Rect(b["bbox"]))
+                continue
+            lines = [l for l in b["lines"] if "".join(s["text"] for s in l["spans"]).strip()]
+            keep = []
+            for l in lines:
+                t = "".join(s["text"] for s in l["spans"])
+                y0, y1 = l["bbox"][1], l["bbox"][3]
+                in_margin = y1 < 0.08 * st.height or y0 > 0.92 * st.height
+                if abs(l["dir"][0] - 1) > 1e-3:
+                    dropped.append(Block(pno, rows_from_lines([l], st.body_font), subtype="rotated_text"))
+                elif in_margin and (margin_key(t) in heads or (y0 > 0.92 * st.height and t.strip().isdigit())):
+                    dropped.append(Block(pno, rows_from_lines([l], st.body_font),
+                                         subtype="page_number" if t.strip().isdigit() else "running_head"))
+                else:
+                    keep.append(l)
+            rows = rows_from_lines(keep, st.body_font)
+            if rows:
+                blocks.append(Block(pno, rows))
+        pages.append((page, blocks, images, dropped))
+
+    vocab = set()
+    for _, blocks, _, _ in pages:
+        for b in blocks:
+            vocab.update(w.lower() for w in re.findall(r"[A-Za-z]{3,}", b.raw_text))
+
+    elements: list[Element] = []
+
+    def emit(b: Block, etype: str, text: str, subtype: str = "", extra: dict | None = None, bbox=None):
+        elements.append(Element(
+            id="", paper_id=paper_id, page=b.page, bbox=bbox or b.bbox, type=etype,
+            text=text, subtype=subtype, extra=extra or {}))
+        stats[etype if etype != "dropped" else f"dropped:{subtype}"] += 1
+
+    for page, blocks, images, dropped in pages:
+        for b in dropped:
+            emit(b, "dropped", b.raw_text, b.subtype)
+
+        # Text inside raster images is figure text.
+        for b in blocks:
+            c = fitz.Point((b.x0 + b.x1) / 2, b.yc)
+            if any(c in r for r in images):
+                b.kind, b.subtype = "dropped", "image_text"
+
+        prose_bottom = max((b.y1 for b in blocks if not b.kind and is_prose(b, st)), default=0)
+        for b in blocks:
+            if b.kind:
+                continue
+            if h := heading_of(b, st):
+                b.extra["heading"] = h
+            elif CAPTION.match(b.raw_text):
+                b.extra["caption"] = CAPTION.match(b.raw_text).groups()
+            elif is_footnote(b, st, prose_bottom):
+                b.subtype = "footnote"
+
+        tables, figure_drop = [], []
+        for cap in [b for b in blocks if b.extra.get("caption")]:
+            kind, num = cap.extra["caption"]
+            kind = "Table" if kind == "Table" else "Figure"
+            region_blocks, side = caption_region(cap, blocks, kind, st)
+            cap.kind = "caption"
+            if kind == "Table":
+                if region_blocks:
+                    rect = fitz.Rect(min(b.x0 for b in region_blocks), min(b.y0 for b in region_blocks),
+                                     max(b.x1 for b in region_blocks), max(b.y1 for b in region_blocks))
+                    rect = fitz.Rect(rect.x0 - 1, rect.y0 - 1, rect.x1 + 1, rect.y1 + 1)
+                    rows = table_rows(page, rect, [fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1)])
+                    for rb in region_blocks:
+                        rb.kind = "table_part"
+                    cap.kind = "table_caption"
+                    tables.append((cap, rect, rows, num, side))
+                # A Table caption with nothing found next to it stays a lone caption.
+            else:
+                for rb in region_blocks:
+                    rb.kind, rb.subtype = "dropped", "figure_text"
+                    figure_drop.append(rb)
+
+        cap_text = {id(c): join_rows([r.text for r in c.rows], vocab) for c in blocks if c.extra.get("caption")}
+        for cap, rect, rows, num, side in tables:
+            text = cap_text[id(cap)] + "\n" + "\n".join(" | ".join(r) for r in rows)
+            box = rect | fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1)
+            emit(cap, "table", text, extra={"table": num, "caption_side": side,
+                                            "rows": len(rows), "cols": max((len(r) for r in rows), default=0),
+                                            "header": " | ".join(rows[0]) if rows else ""},
+                 bbox=[round(v, 1) for v in (box.x0, box.y0, box.x1, box.y1)])
+
+        # Remaining blocks in reading order, merging adjacent maths into one equation.
+        order = sorted((b for b in blocks if b.kind != "table_part"), key=lambda b: (b.y0, b.x0))
+        eq_group: list[Block] = []
+
+        def flush_eq():
+            if not eq_group:
+                return
+            rows = sorted((r for b in eq_group for r in b.rows), key=lambda r: (round((r.y0 + r.y1) / 8), r.x0))
+            number = ""
+            parts = []
+            for r in rows:
+                if EQNUM.fullmatch(r.text.strip()):
+                    number = r.text.strip()
+                else:
+                    parts.append(r.text)
+            text = " ".join(parts) + (f" {number}" if number else "")
+            box = [min(b.x0 for b in eq_group), min(b.y0 for b in eq_group), max(b.x1 for b in eq_group), max(b.y1 for b in eq_group)]
+            emit(eq_group[0], "equation", text, extra={"number": number}, bbox=[round(v, 1) for v in box])
+            eq_group.clear()
+
+        for b in order:
+            if b.kind == "dropped":
+                flush_eq()
+                emit(b, "dropped", b.raw_text, b.subtype)
+                continue
+            if b.kind == "table_caption":
+                flush_eq()
+                continue  # emitted with its table
+            if b.kind == "caption":
+                flush_eq()
+                emit(b, "caption", cap_text[id(b)], extra={"label": " ".join(b.extra["caption"])})
+                continue
+            if h := b.extra.get("heading"):
+                flush_eq()
+                emit(b, "heading", " ".join(x for x in h if x), extra={"number": h[0], "title": h[1]})
+                continue
+            if b.subtype != "footnote" and is_mathish(b, st):
+                if eq_group and b.y0 - max(x.y1 for x in eq_group) > 18:
+                    flush_eq()
+                eq_group.append(b)
+                continue
+            flush_eq()
+            emit(b, "body", join_rows([r.text for r in b.rows], vocab), subtype=b.subtype)
+        flush_eq()
+
+    assign_sections(elements)
+    for i, e in enumerate(elements):
+        e.id = f"{paper_id}:e{i:05d}"
+    stats["pages"] = len(doc)
+    stats["table_captions"] = sum(1 for e in elements if e.type in ("table", "caption") and
+                                  (e.type == "table" or e.extra.get("label", "").startswith("Table")))
+    return elements, {"paper_id": paper_id, "body_size": st.body_size, "body_font": st.body_font, **stats}
+
+
+def assign_sections(elements: list[Element]) -> None:
+    """Give every element the heading path it falls under, and mark body text
+    after References (until the next heading) as bibliography."""
+    stack: list[tuple[int, str]] = []
+    in_bib = False
+    for e in elements:
+        if e.type == "heading":
+            num = e.extra["number"]
+            depth = num.count(".") + 1 if num else 1
+            if not num:
+                stack = []
+            while stack and stack[-1][0] >= depth:
+                stack.pop()
+            stack.append((depth, e.text))
+            in_bib = bool(re.match(r"^(References|Bibliography)$", e.extra["title"]))
+        e.section_path = [s for _, s in stack] or ["(front matter)"]
+        e.section = e.section_path[-1]
+        if in_bib and e.type == "body":
+            e.type = "bibliography"
+
+
+# ------------------------------------------------------------------ chunking
+
+
+ABBREV = re.compile(r"(?:\b(?:et al|e\.g|i\.e|cf|vs|Fig|Figs|Eq|Eqs|Sec|Secs|Tab|App|resp|approx|No|Ref|Refs|Dr|Mr|Ms|St)|\b[A-Z])\.$")
+SENT_END = re.compile(r"(?<=[.!?])\s+(?=[\"'(\[]?[A-Z0-9])")
+NUMERICISH = re.compile(r"[\d·×^±%=<>≤≥+−]")
+
+
+def sentences(text: str) -> list[str]:
+    """Split at sentence ends, but not after common abbreviations or initials.
+    A decimal point is never followed by a space, so numbers can't be split."""
+    out, start = [], 0
+    for m in SENT_END.finditer(text):
+        head = text[start:m.start()]
+        if ABBREV.search(head):
+            continue
+        out.append(head.strip())
+        start = m.end()
+    tail = text[start:].strip()
+    if tail:
+        out.append(tail)
+    return [s for s in out if s]
+
+
+def split_long(sentence: str, size: int) -> list[str]:
+    """Cut a sentence longer than `size` tokens at spaces with no number,
+    operator or unit next to them."""
+    words = sentence.split(" ")
+    pieces, cur = [], []
+    for i, w in enumerate(words):
+        cur.append(w)
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        safe = nxt and not NUMERICISH.search(w) and not NUMERICISH.search(nxt)
+        if safe and count_tokens(" ".join(cur)) >= size * 0.9:
+            pieces.append(" ".join(cur))
+            cur = []
+    if cur:
+        pieces.append(" ".join(cur))
+    return pieces
+
+
+@dataclass
+class Unit:
+    text: str
+    page: int
+    element: str
+    bbox: list[float]
+    tokens: int = 0
+
+    def __post_init__(self):
+        self.tokens = count_tokens(self.text)
+
+
+def pack(units: list[Unit], size: int, overlap: int) -> list[list[Unit]]:
+    chunks, cur, cur_tok = [], [], 0
+    for u in units:
+        if cur and cur_tok + u.tokens + 1 > size:
+            chunks.append(cur)
+            tail, tail_tok = [], 0
+            for prev in reversed(cur):
+                if tail_tok + prev.tokens > overlap:
+                    break
+                tail.insert(0, prev)
+                tail_tok += prev.tokens
+            cur, cur_tok = list(tail), tail_tok
+        cur.append(u)
+        cur_tok += u.tokens + 1
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def chunk_paper(elements: list[Element], title: str, size: int, overlap: int) -> list[dict]:
+    chunks: list[dict] = []
+    streams: dict[tuple, list[Unit]] = collections.OrderedDict()
+    singles: list[tuple[int, dict]] = []  # (position, chunk) for tables, captions, equations
+
+    for pos, e in enumerate(elements):
+        if e.type in ("dropped", "heading"):
+            continue
+        key = (tuple(e.section_path), e.type, e.subtype)
+        if e.type in ("body", "bibliography"):
+            parts = [e.text] if e.type == "bibliography" else sentences(e.text)
+            units = streams.setdefault(key, [])
+            for s in parts:
+                for piece in ([s] if count_tokens(s) <= size else split_long(s, size)):
+                    units.append(Unit(piece, e.page, e.id, e.bbox))
+        elif e.type == "equation":
+            body_key = (tuple(e.section_path), "body", "")
+            label = f"[equation {e.extra['number']}]" if e.extra.get("number") else "[equation]"
+            streams.setdefault(body_key, []).append(Unit(label, e.page, e.id, e.bbox))
+            singles.append((pos, make_chunk(e, title, e.text, [e])))
+        elif e.type == "table":
+            singles.extend((pos, c) for c in table_chunks(e, title, size))
+        else:  # caption
+            singles.append((pos, make_chunk(e, title, e.text, [e])))
+
+    first_pos = {}
+    for pos, e in enumerate(elements):
+        first_pos.setdefault((tuple(e.section_path), e.type, e.subtype), pos)
+    ordered = []
+    for key, units in streams.items():
+        for group in pack(units, size, overlap):
+            ordered.append((first_pos.get(key, 0), {
+                "type": key[1], "subtype": key[2],
+                "section": key[0][-1], "section_path": list(key[0]),
+                "page": group[0].page, "page_end": group[-1].page,
+                "text": " ".join(u.text for u in group),
+                "element_ids": list(dict.fromkeys(u.element for u in group)),
+                "regions": unique_regions(group),
+            }))
+    ordered.extend(singles)
+    ordered.sort(key=lambda pc: (pc[1]["page"], pc[0]))
+    for i, (_, c) in enumerate(ordered):
+        c.update({"id": f"{elements[0].paper_id}#{i:04d}", "paper_id": elements[0].paper_id, "paper_title": title,
+                  "n_tokens": count_tokens(c["text"]), "setting": {"size": size, "overlap": overlap}})
+        chunks.append(c)
+    return chunks
+
+
+def unique_regions(units: list[Unit]) -> list[dict]:
+    seen, out = set(), []
+    for u in units:
+        if u.element not in seen:
+            seen.add(u.element)
+            out.append({"page": u.page, "bbox": u.bbox})
+    return out
+
+
+def make_chunk(e: Element, title: str, text: str, els: list[Element]) -> dict:
+    return {"type": e.type, "subtype": e.subtype, "section": e.section, "section_path": e.section_path,
+            "page": e.page, "page_end": e.page, "text": text, "element_ids": [x.id for x in els],
+            "regions": [{"page": e.page, "bbox": e.bbox}], **({"extra": e.extra} if e.extra else {})}
+
+
+def table_chunks(e: Element, title: str, size: int) -> list[dict]:
+    """One chunk per table with its caption. If that exceeds twice the piece
+    size, split by rows and repeat the caption and header in each part."""
+    if count_tokens(e.text) <= 2 * size:
+        return [make_chunk(e, title, e.text, [e])]
+    caption, *rows = e.text.split("\n")
+    header = rows[0] if rows else ""
+    parts, cur = [], []
+    budget = size - count_tokens(caption) - count_tokens(header) - 2
+    for r in rows[1:]:
+        if cur and count_tokens("\n".join(cur + [r])) > budget:
+            parts.append(cur)
+            cur = []
+        cur.append(r)
+    if cur:
+        parts.append(cur)
+    out = []
+    for i, p in enumerate(parts, 1):
+        c = make_chunk(e, title, f"{caption} (part {i} of {len(parts)})\n{header}\n" + "\n".join(p), [e])
+        out.append(c)
+    return out
+
+
+# ---------------------------------------------------------------------- main
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--papers", default="data/papers", help="directory with manifest.json and the PDFs")
+    ap.add_argument("--out", default="data/index")
+    ap.add_argument("--size", type=int, default=512, help="max tokens per body/bibliography chunk")
+    ap.add_argument("--overlap", type=int, default=64, help="max tokens carried into the next chunk")
+    args = ap.parse_args()
+    if args.overlap >= args.size:
+        ap.error("--overlap must be smaller than --size")
+
+    manifest = json.loads((Path(args.papers) / "manifest.json").read_text(encoding="utf-8"))["papers"]
+    out = Path(args.out)
+    setting_dir = out / f"s{args.size}-o{args.overlap}"
+    setting_dir.mkdir(parents=True, exist_ok=True)
+
+    all_elements, all_chunks, summary = [], [], []
+    for p in manifest:
+        elements, stats = parse_paper(Path(p["file"]), p["id"])
+        chunks = chunk_paper(elements, p["title"], args.size, args.overlap)
+        all_elements += elements
+        all_chunks += chunks
+        stats["chunks"] = collections.Counter(c["type"] for c in chunks)
+        stats["headings"] = [e.text for e in elements if e.type == "heading"]
+        summary.append(stats)
+
+    with (out / "elements.jsonl").open("w", encoding="utf-8") as f:
+        for e in all_elements:
+            f.write(json.dumps(asdict(e), ensure_ascii=False) + "\n")
+    with (setting_dir / "chunks.jsonl").open("w", encoding="utf-8") as f:
+        for c in all_chunks:
+            f.write(json.dumps(c, ensure_ascii=False) + "\n")
+    (setting_dir / "stats.json").write_text(json.dumps(
+        {"tokenizer": TOKENIZER, "size": args.size, "overlap": args.overlap, "papers": summary},
+        indent=2, ensure_ascii=False, default=dict) + "\n", encoding="utf-8")
+
+    print(f"tokenizer: {TOKENIZER}; setting s{args.size}-o{args.overlap}")
+    for s in summary:
+        types = ", ".join(f"{k} {v}" for k, v in sorted(s["chunks"].items()))
+        drops = ", ".join(f"{k.split(':')[1]} {v}" for k, v in sorted(s.items()) if k.startswith("dropped:"))
+        print(f"{s['paper_id']}: {s['pages']} pages, {len(s['headings'])} headings; chunks: {types}; dropped elements: {drops}")
+    toks = [c["n_tokens"] for c in all_chunks if c["type"] == "body"]
+    print(f"{len(all_chunks)} chunks -> {setting_dir / 'chunks.jsonl'}; body chunk tokens median {statistics.median(toks):.0f}, max {max(toks)}")
+    print(f"{len(all_elements)} elements -> {out / 'elements.jsonl'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
