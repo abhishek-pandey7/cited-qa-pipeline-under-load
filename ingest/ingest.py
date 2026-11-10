@@ -89,6 +89,8 @@ class Row:
     bold_chars: int
     math_chars: int
     chars: int
+    cells: int = 1  # runs of words separated by gaps wider than the font size
+    numeric: float = 0.0  # share of the row's words that are numbers or check marks
 
 
 @dataclass
@@ -257,9 +259,40 @@ def running_heads(doc: fitz.Document, st: DocStats) -> set[str]:
 # ------------------------------------------------------------ classification
 
 
+NUMERIC_WORD = re.compile(r"^[(\[]?[-−+±]?\d[\d.,/%×·±]*[)\]%,∗*]?$|^[✓✗✔✘—–-]$|^[-–]/")
+
+
+def annotate_cells(blocks: list[Block], words: list[tuple]) -> None:
+    """Count gap-separated cells in each row from word positions. Table rows
+    have gaps wider than the font size between cells; prose rows don't. This
+    is structural, so it works whether or not a caption was found."""
+    for b in blocks:
+        for r in b.rows:
+            ws = sorted((w for w in words
+                         if r.x0 - 1 <= (w[0] + w[2]) / 2 <= r.x1 + 1 and r.y0 - 1 <= (w[1] + w[3]) / 2 <= r.y1 + 1),
+                        key=lambda w: w[0])
+            if ws:
+                r.cells = 1 + sum(1 for a, c in zip(ws, ws[1:]) if c[0] - a[2] > r.size)
+                r.numeric = sum(1 for w in ws if NUMERIC_WORD.match(w[4])) / len(ws)
+
+
+def is_table_row(r: Row) -> bool:
+    return r.cells >= 3 or (r.cells >= 2 and r.numeric > 0)
+
+
+def is_fragment(b: Block) -> bool:
+    """Every row is at most 6 words: headers, group labels, a column of names."""
+    return all(len(r.text.split()) <= 6 for r in b.rows)
+
+
+def is_tableish(b: Block) -> bool:
+    t = sum(is_table_row(r) for r in b.rows)
+    return t >= max(1, 0.5 * len(b.rows)) or (t >= 1 and is_fragment(b))
+
+
 def is_prose(b: Block, st: DocStats) -> bool:
     wide = sum(1 for r in b.rows if r.x1 - r.x0 >= 0.55 * st.col_width)
-    return b.n_words >= 12 and wide >= 2 and b.math_ratio < 0.3
+    return b.n_words >= 12 and wide >= 2 and b.math_ratio < 0.3 and not is_tableish(b)
 
 
 def heading_of(b: Block, st: DocStats) -> tuple[str, str] | None:
@@ -276,9 +309,15 @@ def heading_of(b: Block, st: DocStats) -> tuple[str, str] | None:
     return None
 
 
+FOOTNOTE_MARK = re.compile(r"^(\d{1,2}|[∗*†‡§¶])\S")
+
+
 def is_footnote(b: Block, st: DocStats, prose_bottom: float) -> bool:
+    """Small text below the last paragraph that starts with a footnote marker.
+    A small-font table at the foot of a page is not a footnote."""
     return (b.size <= st.body_size - 0.6 and b.y0 > 0.55 * st.height
-            and b.y0 >= prose_bottom - 2 and len(b.rows[0].text) > 3)
+            and b.y0 >= prose_bottom - 2 and len(b.rows[0].text) > 3
+            and bool(FOOTNOTE_MARK.match(b.rows[0].text)) and not is_tableish(b))
 
 
 def is_mathish(b: Block, st: DocStats) -> bool:
@@ -298,24 +337,82 @@ def x_overlaps(b: Block, lo: float, hi: float) -> bool:
 
 
 def caption_region(cap: Block, blocks: list[Block], kind: str, st: DocStats) -> tuple[list[Block], str]:
-    """Blocks that belong to a table or figure: walk away from the caption
-    until a prose paragraph, heading, another caption or footnote."""
-    free = [b for b in blocks if b is not cap and not b.kind and x_overlaps(b, st.left - 5, st.right + 5)]
-    below = sorted((b for b in free if b.y0 >= cap.y1 - 2), key=lambda b: b.y0)
-    above = sorted((b for b in free if b.y1 <= cap.y0 + 2), key=lambda b: -b.y1)
+    """Blocks that belong to a table or figure, found by walking away from the caption.
 
-    def take(seq):
-        got = []
-        for b in seq:
-            if is_prose(b, st) or b.extra.get("heading") or b.extra.get("caption") or b.subtype == "footnote":
+    A narrow caption (a float beside another float) only claims blocks within
+    its own width. The walk stops at a heading, another caption, a footnote or
+    a block another float already claimed. A table walk takes table-shaped
+    blocks and short-row blocks (headers, group labels, columns of names),
+    stops at prose or a gap over 25pt, then trims trailing short-row blocks.
+    It goes in whichever direction yields more table rows. A figure walk takes
+    anything that isn't prose. Tables are claimed before figures and a walk
+    stops at a claimed block, so a captioned table next to a figure is never
+    dropped as figure text."""
+    narrow = (cap.x1 - cap.x0) < 0.7 * st.col_width
+    lo, hi = (cap.x0 - 15, cap.x1 + 15) if narrow else (st.left - 5, st.right + 5)
+    near = [b for b in blocks if b is not cap and b.kind != "dropped" and x_overlaps(b, lo, hi)]
+    below = sorted((b for b in near if b.y0 >= cap.y1 - 2), key=lambda b: b.y0)
+    above = sorted((b for b in near if b.y1 <= cap.y0 + 2), key=lambda b: -b.y1)
+
+    def walk(seq: list[Block], down: bool) -> list[Block]:
+        got, edge = [], cap.y1 if down else cap.y0
+        for i, b in enumerate(seq):
+            if b.kind or b.extra.get("heading") or b.extra.get("caption") or b.subtype == "footnote":
+                break
+            gap = b.y0 - edge if down else edge - b.y1
+            if kind == "Table":
+                tab = is_tableish(b)
+                limit = 40 if not got else (25 if tab else 12)  # loose labels must sit tight against the table
+                if gap > limit or is_prose(b, st) or not (tab or is_fragment(b)):
+                    break
+            elif is_prose(b, st):
                 break
             got.append(b)
+            edge = max(edge, b.y1) if down else min(edge, b.y0)
+        if kind == "Table":
+            while got and not is_tableish(got[-1]):
+                got.pop()
         return got
 
-    down, up = take(below), take(above)
-    if kind == "Table":  # LaTeX tables usually carry the caption on top
-        return (down, "below") if down else (up, "above")
+    down, up = walk(below, True), walk(above, False)
+    if kind == "Table":
+        score = lambda bs: sum(is_table_row(r) for b in bs for r in b.rows)
+        best = max((down, "below"), (up, "above"), key=lambda x: (score(x[0]), x[1] == "below"))
+        return best if score(best[0]) else ([], "")
     return (up, "above") if up else (down, "below")
+
+
+def table_clusters(blocks: list[Block]) -> list[list[Block]]:
+    """Runs of unclaimed table-shaped blocks, found without any caption: at
+    least 3 table rows, mostly numbers, little maths."""
+    free = sorted((b for b in blocks if not b.kind and not b.extra.get("heading")
+                   and not b.extra.get("caption") and b.subtype != "footnote"), key=lambda b: b.y0)
+    runs, cur = [], []
+    for b in free:
+        ok = is_tableish(b) or is_fragment(b)
+        if ok and (not cur or b.y0 - max(x.y1 for x in cur) <= 25):
+            cur.append(b)
+            continue
+        if cur:
+            runs.append(cur)
+        cur = [b] if ok else []
+    if cur:
+        runs.append(cur)
+    out = []
+    for run in runs:
+        while run and not is_tableish(run[-1]):
+            run = run[:-1]
+        if not run:
+            continue
+        rows = [r for b in run for r in b.rows]
+        words = " ".join(r.text for r in rows).split()
+        letters = sum(1 for w in words if len(w) == 1 and w.isalpha()) / max(1, len(words))
+        wide_rows = sum(1 for r in rows if r.cells >= 5)
+        enough = sum(is_table_row(r) for r in rows) >= 3 or wide_rows >= 2  # e.g. a header plus a totals row
+        if (enough and sum(r.numeric for r in rows) / len(rows) >= 0.25
+                and statistics.mean(b.math_ratio for b in run) < 0.3 and letters < 0.25):
+            out.append(run)  # spaced-out single letters are figure text, not a table
+    return out
 
 
 def table_rows(page: fitz.Page, region: fitz.Rect, exclude: list[fitz.Rect]) -> list[list[str]]:
@@ -438,6 +535,7 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
             if any(c in r for r in images):
                 b.kind, b.subtype = "dropped", "image_text"
 
+        annotate_cells(blocks, [(x0, y0, x1, y1, normalize(t)) for x0, y0, x1, y1, t, *_ in page.get_text("words")])
         prose_bottom = max((b.y1 for b in blocks if not b.kind and is_prose(b, st)), default=0)
         for b in blocks:
             if b.kind:
@@ -449,39 +547,72 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
             elif is_footnote(b, st, prose_bottom):
                 b.subtype = "footnote"
 
-        tables, figure_drop = [], []
-        for cap in [b for b in blocks if b.extra.get("caption")]:
+        def region_rect(bs: list[Block]) -> fitz.Rect:
+            return fitz.Rect(min(b.x0 for b in bs) - 1, min(b.y0 for b in bs) - 1,
+                             max(b.x1 for b in bs) + 1, max(b.y1 for b in bs) + 1)
+
+        # Tables first, so a figure's region can never swallow a table beside it;
+        # among tables, narrow (side-by-side) captions first, so a full-width
+        # neighbour can't walk into their rows.
+        tables, lone = [], []
+        caps = sorted((b for b in blocks if b.extra.get("caption")),
+                      key=lambda b: (b.extra["caption"][0] != "Table", (b.x1 - b.x0) >= 0.7 * st.col_width, b.y0))
+        for cap in caps:
             kind, num = cap.extra["caption"]
             kind = "Table" if kind == "Table" else "Figure"
             region_blocks, side = caption_region(cap, blocks, kind, st)
             cap.kind = "caption"
             if kind == "Table":
                 if region_blocks:
-                    rect = fitz.Rect(min(b.x0 for b in region_blocks), min(b.y0 for b in region_blocks),
-                                     max(b.x1 for b in region_blocks), max(b.y1 for b in region_blocks))
-                    rect = fitz.Rect(rect.x0 - 1, rect.y0 - 1, rect.x1 + 1, rect.y1 + 1)
+                    rect = region_rect(region_blocks)
                     rows = table_rows(page, rect, [fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1)])
                     for rb in region_blocks:
                         rb.kind = "table_part"
                     cap.kind = "table_caption"
-                    tables.append((cap, rect, rows, num, side))
-                # A Table caption with nothing found next to it stays a lone caption.
+                    tables.append((cap, cap, rect, rows, num, side, "caption"))
+                else:
+                    lone.append(cap)
             else:
                 for rb in region_blocks:
                     rb.kind, rb.subtype = "dropped", "figure_text"
-                    figure_drop.append(rb)
+
+        # Table-shaped runs nobody claimed, found without a caption. Attach each
+        # to a caption-less "Table N" within 80pt if there is one.
+        for run in table_clusters(blocks):
+            rect = region_rect(run)
+            near = [c for c in lone if x_overlaps(c, rect.x0, rect.x1)
+                    and (0 <= rect.y0 - c.y1 <= 80 or 0 <= c.y0 - rect.y1 <= 80)]
+            cap = min(near, key=lambda c: min(abs(rect.y0 - c.y1), abs(c.y0 - rect.y1)), default=None)
+            exclude = [fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1)] if cap else []
+            rows = table_rows(page, rect, exclude)
+            for rb in run:
+                rb.kind = "table_part"
+            if cap:
+                lone.remove(cap)
+                cap.kind = "table_caption"
+                tables.append((cap, cap, rect, rows, cap.extra["caption"][1],
+                               "below" if rect.y0 >= cap.y1 else "above", "cluster"))
+            else:
+                tables.append((run[0], None, rect, rows, None, "", "cluster"))
 
         cap_text = {id(c): join_rows([r.text for r in c.rows], vocab) for c in blocks if c.extra.get("caption")}
-        for cap, rect, rows, num, side in tables:
-            text = cap_text[id(cap)] + "\n" + "\n".join(" | ".join(r) for r in rows)
-            box = rect | fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1)
-            emit(cap, "table", text, extra={"table": num, "caption_side": side,
-                                            "rows": len(rows), "cols": max((len(r) for r in rows), default=0),
-                                            "header": " | ".join(rows[0]) if rows else ""},
-                 bbox=[round(v, 1) for v in (box.x0, box.y0, box.x1, box.y1)])
+        # Tables are emitted at their place in reading order (not ahead of the
+        # page), so a table below a heading gets that heading's section.
+        pending = sorted(tables, key=lambda t: min(t[2].y0, t[1].y0 if t[1] else t[2].y0))
+
+        def emit_tables_before(y: float):
+            while pending and min(pending[0][2].y0, pending[0][1].y0 if pending[0][1] else pending[0][2].y0) <= y:
+                anchor, cap, rect, rows, num, side, found_by = pending.pop(0)
+                head = cap_text[id(cap)] if cap else f"Uncaptioned table (page {anchor.page})"
+                text = head + "\n" + "\n".join(" | ".join(r) for r in rows)
+                box = rect | fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1) if cap else rect
+                emit(anchor, "table", text, extra={"table": num, "caption_side": side, "found_by": found_by,
+                                                   "rows": len(rows), "cols": max((len(r) for r in rows), default=0),
+                                                   "header": " | ".join(rows[0]) if rows else ""},
+                     bbox=[round(v, 1) for v in (box.x0, box.y0, box.x1, box.y1)])
 
         # Remaining blocks in reading order, merging adjacent maths into one equation.
-        order = sorted((b for b in blocks if b.kind != "table_part"), key=lambda b: (b.y0, b.x0))
+        order = sorted((b for b in blocks if b.kind not in ("table_part", "table_caption")), key=lambda b: (b.y0, b.x0))
         eq_group: list[Block] = []
 
         def flush_eq():
@@ -501,13 +632,13 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
             eq_group.clear()
 
         for b in order:
+            if pending and b.kind != "dropped" and min(pending[0][2].y0, pending[0][1].y0 if pending[0][1] else 1e9) <= b.y0:
+                flush_eq()
+                emit_tables_before(b.y0)
             if b.kind == "dropped":
                 flush_eq()
                 emit(b, "dropped", b.raw_text, b.subtype)
                 continue
-            if b.kind == "table_caption":
-                flush_eq()
-                continue  # emitted with its table
             if b.kind == "caption":
                 flush_eq()
                 emit(b, "caption", cap_text[id(b)], extra={"label": " ".join(b.extra["caption"])})
@@ -524,6 +655,7 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
             flush_eq()
             emit(b, "body", join_rows([r.text for r in b.rows], vocab), subtype=b.subtype)
         flush_eq()
+        emit_tables_before(float("inf"))
 
     assign_sections(elements)
     for i, e in enumerate(elements):
