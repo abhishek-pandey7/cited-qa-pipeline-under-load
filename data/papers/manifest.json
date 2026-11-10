@@ -1,0 +1,37 @@
+{
+  "papers": [
+    {
+      "id": "1706.03762v7",
+      "title": "Attention Is All You Need",
+      "url": "https://arxiv.org/pdf/1706.03762v7",
+      "file": "data/papers/1706.03762v7.pdf",
+      "bytes": 2215244,
+      "sha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "retrieved_at": "2026-11-10T05:17:44+00:00",
+      "final_url": "https://arxiv.org/pdf/1706.03762v7",
+      "content_type": "application/pdf"
+    },
+    {
+      "id": "2410.00037v1",
+      "title": "Moshi: a speech-text foundation model for real-time dialogue",
+      "url": "https://arxiv.org/pdf/2410.00037v1",
+      "file": "data/papers/2410.00037v1.pdf",
+      "bytes": 4694312,
+      "sha256": "a687144cc77bea86b0c60ae800ccb1d3e0816033fa5c7960388fe29a0dbfcfac",
+      "retrieved_at": "2026-11-10T05:17:48+00:00",
+      "final_url": "https://arxiv.org/pdf/2410.00037v1",
+      "content_type": "application/pdf"
+    },
+    {
+      "id": "2507.07955v2",
+      "title": "Dynamic Chunking for End-to-End Hierarchical Sequence Modeling",
+      "url": "https://arxiv.org/pdf/2507.07955v2",
+      "file": "data/papers/2507.07955v2.pdf",
+      "bytes": 1375282,
+      "sha256": "04a2b32e6e82853cfc23c5db132750874a86cde99219ec6f664128f4aa83122f",
+      "retrieved_at": "2026-11-10T05:17:52+00:00",
+      "final_url": "https://arxiv.org/pdf/2507.07955v2",
+      "content_type": "application/pdf"
+    }
+  ]
+}
