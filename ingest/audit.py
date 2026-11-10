@@ -207,6 +207,9 @@ def main() -> int:
     ap.add_argument("--render", help="render the PDF regions of these chunk ids (comma-separated)")
     ap.add_argument("--to", type=Path, default=Path("data/index/audit_clips"))
     ap.add_argument("--papers", type=Path, default=Path("data/papers"))
+    ap.add_argument("--sample-unflagged", type=int, help="write a seeded random sample of N chunks no detector flagged")
+    ap.add_argument("--seed", type=int, default=20261110)
+    ap.add_argument("--out", type=Path, help="markdown file for --sample-unflagged")
     args = ap.parse_args()
 
     chunks = load(args.chunks)
@@ -224,6 +227,28 @@ def main() -> int:
 
     index_context(chunks, args.chunks.parent.parent / "elements.jsonl")
     results = score_all(chunks)
+    if args.sample_unflagged:
+        import random
+
+        flagged = {r["id"] for r in results}
+        pool = sorted(c["id"] for c in chunks if c["id"] not in flagged)
+        pick = sorted(random.Random(args.seed).sample(pool, min(args.sample_unflagged, len(pool))))
+        md = [f"# {len(pick)} chunks the audit did not flag", "",
+              f"Seeded random sample (seed {args.seed}) from the {len(pool)} of {len(chunks)} chunks in `{args.chunks}` "
+              "with no detector hit. Verbatim.", ""]
+        for cid in pick:
+            c = by_id[cid]
+            sus = c.get("extra", {}).get("suspect_numbers", [])
+            md += [f"## {cid}", "", f"{c['type']}, page {c['page']}-{c['page_end']}, section `{' > '.join(c['section_path'])}`, "
+                   f"{c['n_tokens']} tokens; suspect_numbers: {len(sus)}" + (f" ({', '.join(sorted({s['reason'] for s in sus}))})" if sus else ""),
+                   "", "```text", c["text"].replace("```", "'''"), "```", ""]
+        text = "\n".join(md)
+        if args.out:
+            args.out.write_text(text, encoding="utf-8")
+            print(f"{len(pick)} of {len(pool)} unflagged chunks -> {args.out}: {', '.join(pick)}")
+        else:
+            print(text)
+        return 0
     out = args.chunks.parent / "audit.jsonl"
     with out.open("w", encoding="utf-8") as f:
         for r in results:
