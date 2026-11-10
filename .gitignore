@@ -17,6 +17,9 @@ venv/
 data/papers/*.pdf
 data/index/
 
+# Archives: hand-off bundles only, never pushed
+*.zip
+
 # OS / editor
 .DS_Store
 Thumbs.db
