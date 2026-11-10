@@ -92,6 +92,7 @@ class Row:
     chars: int
     cells: int = 1  # runs of words separated by gaps wider than the font size
     numeric: float = 0.0  # share of the row's words that are numbers or check marks
+    suspects: list = field(default_factory=list)  # flattened super/subscripts with digits
 
 
 @dataclass
@@ -177,11 +178,27 @@ def rows_from_lines(lines: list[dict], body_font: str) -> list[Row]:
         parts, prev_x1 = [], None
         size = 0.0
         bold_chars = math_chars = chars = 0
+        # The row's baseline is that of its biggest run of text. A smaller span
+        # with digits sitting above it is a superscript that will be flattened
+        # into the text (10^18 -> "1018", footnote markers, squares).
+        main = max((s for it in g for s in it[4]), key=lambda s: len(s["text"].strip()) * s["size"])
+        base_y, base_size = main["origin"][1], main["size"]
+        suspects = []
         for x0, y0, x1, y1, spans in g:
-            text = normalize("".join(s["text"] for s in spans))
             if prev_x1 is not None and x0 - prev_x1 > 1.0 and parts and not parts[-1].endswith(" "):
                 parts.append(" ")
-            parts.append(text)
+            for s in spans:
+                st_text = normalize(s["text"])
+                shift = base_y - s["origin"][1]
+                if (re.search(r"\d", st_text) and s["size"] <= 0.85 * base_size and abs(shift) > 0.15 * base_size):
+                    before = "".join(parts)
+                    prev_tok = re.search(r"\S*$", before).group(0)
+                    if shift > 0 or (prev_tok and prev_tok[-1].isdigit()):
+                        suspects.append({"reason": "superscript with digits flattened into the text" if shift > 0
+                                         else "subscript digits flattened onto a number",
+                                         "token": (prev_tok + st_text.strip()) or st_text.strip(),
+                                         "digits": st_text.strip(), "after": prev_tok[-1:]})
+                parts.append(st_text)
             prev_x1 = x1
             for s in spans:
                 n = len(s["text"].strip())
@@ -196,7 +213,7 @@ def rows_from_lines(lines: list[dict], body_font: str) -> list[Row]:
             x0=min(i[0] for i in g), y0=min(i[1] for i in g), x1=max(i[2] for i in g), y1=max(i[3] for i in g),
             text=re.sub(r"\s+", " ", "".join(parts)).strip(), size=size,
             bold_start=bool(first["flags"] & 16 or BOLD_FONT.search(first["font"]) or SMALLCAPS_FONT.search(first["font"])),
-            bold_chars=bold_chars, math_chars=math_chars, chars=chars,
+            bold_chars=bold_chars, math_chars=math_chars, chars=chars, suspects=suspects,
         ))
     return [r for r in rows if r.text]
 
@@ -494,6 +511,30 @@ class Element:
     extra: dict = field(default_factory=dict)
 
 
+GLYPH_LOSS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f-�]")
+POWER_OF_TEN = re.compile(r"\b\d+(?:\.\d+)?\s*[·×]\s*10\d{1,3}\b")
+
+
+def suspects_for(rows: list[Row], text: str, more: list[dict] | None = None) -> list[dict]:
+    """Why numbers in this text may be wrong. Nothing is repaired: each entry
+    has a reason and, where there is one, the exact token as it appears in the
+    text, so a number check can treat it as low confidence."""
+    out, seen = [], set()
+
+    def add(reason: str, token: str):
+        if (reason, token) not in seen:
+            seen.add((reason, token))
+            out.append({"reason": reason, "token": token})
+
+    for s in [x for r in rows for x in r.suspects] + (more or []):
+        add(s["reason"], s["token"])
+    for m in POWER_OF_TEN.finditer(text):
+        add("looks like a power of ten with its exponent flattened", m.group(0))
+    if GLYPH_LOSS.search(text):
+        add("control or private-use glyphs where brackets or braces were lost", "")
+    return out
+
+
 def join_rows(texts: list[str], vocab: set[str]) -> str:
     """Join visual rows. A trailing hyphen is dropped only when the joined word
     appears unhyphenated elsewhere in the paper; otherwise it is kept."""
@@ -561,6 +602,7 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
         stats[etype if etype != "dropped" else f"dropped:{subtype}"] += 1
 
     for page, blocks, images, dropped in pages:
+        page_start = len(elements)
         for b in dropped:
             emit(b, "dropped", b.raw_text, b.subtype)
 
@@ -581,6 +623,20 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
                 b.extra["caption"] = CAPTION.match(b.raw_text).groups()
             elif is_footnote(b, st, prose_bottom):
                 b.subtype = "footnote"
+
+        # A raised number that matches a footnote on this page is a footnote
+        # marker glued to its word ("checkpoints6"), not a flattened exponent.
+        # Footnote numbers come straight from small rows in the lower half of the
+        # page, because multi-line footnotes don't pass is_footnote.
+        notes = {m.group(1) for b in blocks for r in b.rows
+                 if r.size <= st.body_size - 0.6 and r.y0 > 0.5 * st.height
+                 for m in [FOOTNOTE_MARK.match(r.text)] if m and m.group(1).isdigit()}
+        for b in blocks:
+            for r in b.rows:
+                for s in r.suspects:
+                    if (s["reason"].startswith("superscript") and s.get("digits") in notes
+                            and not (s.get("after") and (s["after"].isdigit() or s["after"] in "−-+^·×"))):
+                        s["reason"] = "footnote marker glued to the preceding word"
 
         def region_rect(bs: list[Block]) -> fitz.Rect:
             return fitz.Rect(min(b.x0 for b in bs) - 1, min(b.y0 for b in bs) - 1,
@@ -604,7 +660,7 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
                     for rb in region_blocks:
                         rb.kind = "table_part"
                     cap.kind = "table_caption"
-                    tables.append((cap, cap, rect, rows, num, side, "caption"))
+                    tables.append((cap, cap, rect, rows, num, side, "caption", region_blocks))
                 else:
                     lone.append(cap)
             else:
@@ -626,9 +682,9 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
                 lone.remove(cap)
                 cap.kind = "table_caption"
                 tables.append((cap, cap, rect, rows, cap.extra["caption"][1],
-                               "below" if rect.y0 >= cap.y1 else "above", "cluster"))
+                               "below" if rect.y0 >= cap.y1 else "above", "cluster", run))
             else:
-                tables.append((run[0], None, rect, rows, None, "", "cluster"))
+                tables.append((run[0], None, rect, rows, None, "", "cluster", run))
 
         cap_text = {id(c): join_rows([r.text for r in c.rows], vocab) for c in blocks if c.extra.get("caption")}
         # Tables are emitted at their place in reading order (not ahead of the
@@ -637,14 +693,16 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
 
         def emit_tables_before(y: float):
             while pending and min(pending[0][2].y0, pending[0][1].y0 if pending[0][1] else pending[0][2].y0) <= y:
-                anchor, cap, rect, rows, num, side, found_by = pending.pop(0)
+                anchor, cap, rect, rows, num, side, found_by, parts = pending.pop(0)
                 head = cap_text[id(cap)] if cap else f"Uncaptioned table (page {anchor.page})"
                 text = head + "\n" + "\n".join(" | ".join(r) for r in rows)
                 box = rect | fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1) if cap else rect
-                emit(anchor, "table", text, extra={"table": num, "caption_side": side, "found_by": found_by,
-                                                   "rows": len(rows), "cols": max((len(r) for r in rows), default=0),
-                                                   "header": " | ".join(rows[0]) if rows else ""},
-                     bbox=[round(v, 1) for v in (box.x0, box.y0, box.x1, box.y1)])
+                extra = {"table": num, "caption_side": side, "found_by": found_by,
+                         "rows": len(rows), "cols": max((len(r) for r in rows), default=0),
+                         "header": " | ".join(rows[0]) if rows else ""}
+                if sus := suspects_for([r for b in parts + ([cap] if cap else []) for r in b.rows], text):
+                    extra["suspect_numbers"] = sus
+                emit(anchor, "table", text, extra=extra, bbox=[round(v, 1) for v in (box.x0, box.y0, box.x1, box.y1)])
 
         # Remaining blocks in reading order, merging adjacent maths into one equation.
         order = sorted((b for b in blocks if b.kind not in ("table_part", "table_caption")), key=lambda b: (b.y0, b.x0))
@@ -663,7 +721,16 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
                     parts.append(r.text)
             text = " ".join(parts) + (f" {number}" if number else "")
             box = [min(b.x0 for b in eq_group), min(b.y0 for b in eq_group), max(b.x1 for b in eq_group), max(b.y1 for b in eq_group)]
-            emit(eq_group[0], "equation", text, extra={"number": number}, bbox=[round(v, 1) for v in box])
+            more = []
+            if len(eq_group) > 1:
+                more.append({"reason": f"equation assembled from {len(eq_group)} text blocks; fractions, "
+                                       "sub/superscripts and layout may be lost", "token": ""})
+            if not " ".join(parts).strip():
+                more.append({"reason": "equation text missing; its content is probably in nearby body text", "token": ""})
+            extra = {"number": number}
+            if sus := suspects_for([r for b in eq_group for r in b.rows], text, more):
+                extra["suspect_numbers"] = sus
+            emit(eq_group[0], "equation", text, extra=extra, bbox=[round(v, 1) for v in box])
             eq_group.clear()
 
         for b in order:
@@ -676,7 +743,10 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
                 continue
             if b.kind == "caption":
                 flush_eq()
-                emit(b, "caption", cap_text[id(b)], extra={"label": " ".join(b.extra["caption"])})
+                extra = {"label": " ".join(b.extra["caption"])}
+                if sus := suspects_for(b.rows, cap_text[id(b)]):
+                    extra["suspect_numbers"] = sus
+                emit(b, "caption", cap_text[id(b)], extra=extra)
                 continue
             if h := b.extra.get("heading"):
                 flush_eq()
@@ -688,9 +758,12 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
                 eq_group.append(b)
                 continue
             flush_eq()
-            emit(b, "body", join_rows([r.text for r in b.rows], vocab), subtype=b.subtype)
+            text = join_rows([r.text for r in b.rows], vocab)
+            sus = suspects_for(b.rows, text)
+            emit(b, "body", text, subtype=b.subtype, extra={"suspect_numbers": sus} if sus else None)
         flush_eq()
         emit_tables_before(float("inf"))
+        mark_equation_neighbours([e for e in elements[page_start:] if e.type in ("equation", "body")])
 
     assign_sections(elements)
     for i, e in enumerate(elements):
@@ -699,6 +772,35 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
     stats["table_captions"] = sum(1 for e in elements if e.type in ("table", "caption") and
                                   (e.type == "table" or e.extra.get("label", "").startswith("Table")))
     return elements, {"paper_id": paper_id, "body_size": st.body_size, "body_font": st.body_font, **stats}
+
+
+def mark_equation_neighbours(page_elements: list[Element]) -> None:
+    """Pieces of an equation that ended up outside it. A tiny numeric body
+    element within an equation's band (½'s "2") or another equation element
+    overlapping it is a stray piece. Body text overlapping an equation that
+    came out empty probably holds its content, flattened."""
+    eqs = [e for e in page_elements if e.type == "equation"]
+
+    def mark(e: Element, reason: str):
+        sus = e.extra.setdefault("suspect_numbers", [])
+        if not any(s["reason"] == reason for s in sus):
+            sus.append({"reason": reason, "token": ""})
+
+    for eq in eqs:
+        lo, hi = eq.bbox[1] - 15, eq.bbox[3] + 15
+        empty = not re.sub(r"\(\d+[a-z]?\)", "", eq.text).strip()
+        for e in page_elements:
+            if e is eq or e.bbox[3] < lo or e.bbox[1] > hi:
+                continue
+            label = f"equation {eq.extra.get('number') or ''}".strip()
+            if e.type == "equation":
+                mark(e, f"part of an equation split into several pieces (near {label})")
+                mark(eq, "part of an equation split into several pieces")
+            elif empty:
+                mark(e, f"probably holds the flattened content of {label}, which came out empty")
+            elif len(e.text.split()) <= 3 and re.search(r"\d", e.text):
+                mark(e, f"stray piece of {label}")
+                mark(eq, "a piece of this equation was parsed as separate text")
 
 
 def assign_sections(elements: list[Element]) -> None:
@@ -835,11 +937,39 @@ def chunk_paper(elements: list[Element], title: str, size: int, overlap: int) ->
             }))
     ordered.extend(singles)
     ordered.sort(key=lambda pc: (pc[1]["page"], pc[0]))
+    by_id = {e.id: e for e in elements}
     for i, (_, c) in enumerate(ordered):
         c.update({"id": f"{elements[0].paper_id}#{i:04d}", "paper_id": elements[0].paper_id, "paper_title": title,
                   "n_tokens": count_tokens(c["text"]), "setting": {"size": size, "overlap": overlap}})
+        mark_chunk_suspects(c, by_id)
         chunks.append(c)
     return chunks
+
+
+def mark_chunk_suspects(c: dict, by_id: dict[str, Element]) -> None:
+    """Copy suspect-number entries from the chunk's elements, keeping only those
+    whose token is in this chunk's text (or that have no token). Equation
+    placeholders in body text don't carry the equation's entries, because the
+    body chunk doesn't contain the equation's numbers."""
+    if c["type"] in ("body", "bibliography"):
+        sus = [s for eid in c["element_ids"] if by_id[eid].type != "equation"
+               for s in by_id[eid].extra.get("suspect_numbers", [])]
+    else:
+        sus = list(c.get("extra", {}).get("suspect_numbers", []))
+    seen, keep = set(), []
+    for s in sus:
+        key = (s["reason"], s["token"])
+        if key not in seen and (not s["token"] or s["token"] in c["text"]):
+            seen.add(key)
+            keep.append(s)
+    extra = dict(c.get("extra", {}))
+    extra.pop("suspect_numbers", None)
+    if keep:
+        extra["suspect_numbers"] = keep
+    if extra:
+        c["extra"] = extra
+    else:
+        c.pop("extra", None)
 
 
 def unique_regions(units: list[Unit]) -> list[dict]:
