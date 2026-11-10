@@ -242,6 +242,37 @@ def margin_key(text: str) -> str:
     return re.sub(r"\d+", "#", text.strip().lower())
 
 
+def page_number_offset(doc: fitz.Document) -> int | None:
+    """The printed page number minus the page index, if one value holds on at
+    least half the pages. Candidates are digit-only lines in the bottom 15% or
+    top 10% of the page."""
+    diffs = collections.Counter()
+    for pno, page in enumerate(doc, start=1):
+        seen = set()
+        h = page.rect.height
+        for b in page.get_text("dict")["blocks"]:
+            for l in b.get("lines", []):
+                t = "".join(s["text"] for s in l["spans"]).strip()
+                if re.fullmatch(r"\d{1,3}", t) and (l["bbox"][1] > 0.85 * h or l["bbox"][3] < 0.10 * h):
+                    seen.add(int(t) - pno)
+        diffs.update(seen)
+    if not diffs:
+        return None
+    offset, n = diffs.most_common(1)[0]
+    return offset if n >= 0.5 * len(doc) else None
+
+
+def is_page_number(line: dict, pno: int, offset: int | None, page_rect: fitz.Rect) -> bool:
+    """A digit-only line whose value is this page's number, centred near the
+    foot of the page or anywhere in the top margin."""
+    t = "".join(s["text"] for s in line["spans"]).strip()
+    if offset is None or not re.fullmatch(r"\d{1,3}", t) or int(t) != pno + offset:
+        return False
+    x0, y0, x1, y1 = line["bbox"]
+    centred = abs((x0 + x1) / 2 - page_rect.width / 2) < 40
+    return (y0 > 0.85 * page_rect.height and centred) or y1 < 0.10 * page_rect.height
+
+
 def running_heads(doc: fitz.Document, st: DocStats) -> set[str]:
     """Texts that sit in the top or bottom margin on at least 3 pages."""
     seen = collections.defaultdict(set)
@@ -484,6 +515,7 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
     doc = fitz.open(path)
     st = doc_stats(doc)
     heads = running_heads(doc, st)
+    pn_offset = page_number_offset(doc)
     stats = collections.Counter()
 
     pages: list[tuple[fitz.Page, list[Block], list[fitz.Rect], list[Block]]] = []
@@ -502,6 +534,8 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
                 in_margin = y1 < 0.08 * st.height or y0 > 0.92 * st.height
                 if abs(l["dir"][0] - 1) > 1e-3:
                     dropped.append(Block(pno, rows_from_lines([l], st.body_font), subtype="rotated_text"))
+                elif is_page_number(l, pno, pn_offset, page.rect):
+                    dropped.append(Block(pno, rows_from_lines([l], st.body_font), subtype="page_number"))
                 elif in_margin and (margin_key(t) in heads or (y0 > 0.92 * st.height and t.strip().isdigit())):
                     dropped.append(Block(pno, rows_from_lines([l], st.body_font),
                                          subtype="page_number" if t.strip().isdigit() else "running_head"))
