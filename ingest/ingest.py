@@ -464,8 +464,81 @@ def table_clusters(blocks: list[Block]) -> list[list[Block]]:
     return out
 
 
-def table_rows(page: fitz.Page, region: fitz.Rect, exclude: list[fitz.Rect]) -> list[list[str]]:
-    """Rebuild rows from words: cluster by vertical centre, split cells at wide gaps."""
+NUMERIC_CELL_WORD = re.compile(NUMERIC_WORD.pattern + r"|^[·×±]$")
+
+
+def column_model(frag_rows: list[list[tuple]]) -> list[list[float]]:
+    """Column x-ranges taken from the header.
+
+    The header is every row above the first row with a numeric cell (or just
+    the first row). Its leaf cells are those that don't overlap two or more
+    cells of a later header row ("BLEU" over "EN-DE"/"EN-FR" is not a column;
+    it is narrower than the pair, so overlap is the test, not containment).
+    Overlapping leaves (labels stacked on two lines) merge into one column.
+    Data cells lying wholly left or right of every header column (an
+    unlabelled name column) add columns of their own."""
+    def numeric(text: str) -> bool:
+        return all(NUMERIC_CELL_WORD.match(w) for w in text.split())
+
+    n_hdr = next((i for i, frs in enumerate(frag_rows) if any(numeric(t) for _, _, t in frs)), len(frag_rows))
+    hdr = frag_rows[:max(1, n_hdr)]
+    leaves = []
+    for i, frs in enumerate(hdr):
+        others = [o for j, o in enumerate(hdr) if j != i]
+        for x0, x1, _ in frs:
+            # A cell overlapping two cells of any other header row spans columns:
+            # a group header above them, or a group label below the header row.
+            if all(sum(1 for g in o if min(x1, g[1]) - max(x0, g[0]) > 0) < 2 for o in others):
+                leaves.append([x0, x1])
+    cols: list[list[float]] = []
+    for x0, x1 in sorted(leaves):
+        if cols and x0 <= cols[-1][1]:
+            cols[-1][1] = max(cols[-1][1], x1)
+        else:
+            cols.append([x0, x1])
+    if not cols:
+        return cols
+    outside = sorted([x0, x1] for frs in frag_rows[len(hdr):] for x0, x1, _ in frs
+                     if x1 < cols[0][0] - 2 or x0 > cols[-1][1] + 2)
+    extra: list[list[float]] = []
+    for x0, x1 in outside:
+        if extra and x0 <= extra[-1][1]:
+            extra[-1][1] = max(extra[-1][1], x1)
+        else:
+            extra.append([x0, x1])
+    cols = sorted(cols + extra)
+
+    # The header can under-count: two sub-tables under one title, or numbers as
+    # column headers. Split a column when its data cells form two or more
+    # separate x-clusters, each seen in at least two rows. A cell bridging
+    # clusters merges them, so a name+architecture column stays one column.
+    bounds = [(a[1] + b[0]) / 2 for a, b in zip(cols, cols[1:])]
+    split: list[list[float]] = []
+    for i, col in enumerate(cols):
+        frags = sorted((x0, x1, r) for r, frs in enumerate(frag_rows[len(hdr):]) for x0, x1, _ in frs
+                       if sum(1 for b in bounds if (x0 + x1) / 2 > b) == i)
+        clusters: list[list] = []
+        for x0, x1, r in frags:
+            if clusters and x0 <= clusters[-1][1]:
+                clusters[-1][1] = max(clusters[-1][1], x1)
+                clusters[-1][2].add(r)
+            else:
+                clusters.append([x0, x1, {r}])
+        if len(clusters) >= 2 and all(len(c[2]) >= 2 for c in clusters):
+            split += [[c[0], c[1]] for c in clusters]
+        else:
+            split.append(col)
+    return split
+
+
+def table_rows(page: fitz.Page, region: fitz.Rect, exclude: list[fitz.Rect], info: dict | None = None) -> list[list[str]]:
+    """Rebuild rows from words: cluster words into rows by vertical centre,
+    split each row into cells at wide gaps, then put each cell in the column
+    (from the header's x-positions) whose slot holds its centre. A missing
+    value leaves an empty cell instead of shifting the rest of the row left.
+    With fewer than two columns, rows are returned unaligned as before.
+    `info` receives: aligned, cols, collisions (two cells in one slot) and
+    spanning (a cell overlapping two columns, e.g. a merged cell)."""
     words = []
     for x0, y0, x1, y1, t, *_ in page.get_text("words"):
         c = fitz.Point((x0 + x1) / 2, (y0 + y1) / 2)
@@ -481,7 +554,7 @@ def table_rows(page: fitz.Page, region: fitz.Rect, exclude: list[fitz.Rect]) -> 
             r["yc"] = sum((x[1] + x[3]) / 2 for x in r["words"]) / len(r["words"])
         else:
             rows.append({"yc": yc, "h": h, "words": [w]})
-    out = []
+    frag_rows = []
     for r in rows:
         ws = sorted(r["words"], key=lambda w: w[0])
         cells = [[ws[0]]]
@@ -490,7 +563,28 @@ def table_rows(page: fitz.Page, region: fitz.Rect, exclude: list[fitz.Rect]) -> 
                 cells.append([w])
             else:
                 cells[-1].append(w)
-        out.append([" ".join(x[4] for x in c) for c in cells])
+        frag_rows.append([(c[0][0], c[-1][2], " ".join(x[4] for x in c)) for c in cells])
+
+    cols = column_model(frag_rows)
+    stats = {"aligned": len(cols) >= 2, "cols": len(cols), "collisions": 0, "spanning": 0}
+    if info is not None:
+        info.update(stats)
+    if len(cols) < 2:
+        return [[t for _, _, t in frs] for frs in frag_rows]
+    bounds = [(a[1] + b[0]) / 2 for a, b in zip(cols, cols[1:])]
+    out = []
+    for frs in frag_rows:
+        row = [""] * len(cols)
+        for x0, x1, t in frs:
+            i = sum(1 for b in bounds if (x0 + x1) / 2 > b)
+            if row[i]:
+                stats["collisions"] += 1
+            row[i] = (row[i] + " " + t).strip()
+            if sum(1 for c in cols if min(x1, c[1]) - max(x0, c[0]) >= 3) >= 2:
+                stats["spanning"] += 1
+        out.append(row)
+    if info is not None:
+        info.update(stats)
     return out
 
 
@@ -656,11 +750,12 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
             if kind == "Table":
                 if region_blocks:
                     rect = region_rect(region_blocks)
-                    rows = table_rows(page, rect, [fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1)])
+                    info: dict = {}
+                    rows = table_rows(page, rect, [fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1)], info)
                     for rb in region_blocks:
                         rb.kind = "table_part"
                     cap.kind = "table_caption"
-                    tables.append((cap, cap, rect, rows, num, side, "caption", region_blocks))
+                    tables.append((cap, cap, rect, rows, num, side, "caption", region_blocks, info))
                 else:
                     lone.append(cap)
             else:
@@ -675,16 +770,17 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
                     and (0 <= rect.y0 - c.y1 <= 80 or 0 <= c.y0 - rect.y1 <= 80)]
             cap = min(near, key=lambda c: min(abs(rect.y0 - c.y1), abs(c.y0 - rect.y1)), default=None)
             exclude = [fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1)] if cap else []
-            rows = table_rows(page, rect, exclude)
+            info = {}
+            rows = table_rows(page, rect, exclude, info)
             for rb in run:
                 rb.kind = "table_part"
             if cap:
                 lone.remove(cap)
                 cap.kind = "table_caption"
                 tables.append((cap, cap, rect, rows, cap.extra["caption"][1],
-                               "below" if rect.y0 >= cap.y1 else "above", "cluster", run))
+                               "below" if rect.y0 >= cap.y1 else "above", "cluster", run, info))
             else:
-                tables.append((run[0], None, rect, rows, None, "", "cluster", run))
+                tables.append((run[0], None, rect, rows, None, "", "cluster", run, info))
 
         cap_text = {id(c): join_rows([r.text for r in c.rows], vocab) for c in blocks if c.extra.get("caption")}
         # Tables are emitted at their place in reading order (not ahead of the
@@ -693,13 +789,13 @@ def parse_paper(path: Path, paper_id: str) -> tuple[list[Element], dict]:
 
         def emit_tables_before(y: float):
             while pending and min(pending[0][2].y0, pending[0][1].y0 if pending[0][1] else pending[0][2].y0) <= y:
-                anchor, cap, rect, rows, num, side, found_by, parts = pending.pop(0)
+                anchor, cap, rect, rows, num, side, found_by, parts, col_info = pending.pop(0)
                 head = cap_text[id(cap)] if cap else f"Uncaptioned table (page {anchor.page})"
                 text = head + "\n" + "\n".join(" | ".join(r) for r in rows)
                 box = rect | fitz.Rect(cap.x0, cap.y0, cap.x1, cap.y1) if cap else rect
                 extra = {"table": num, "caption_side": side, "found_by": found_by,
                          "rows": len(rows), "cols": max((len(r) for r in rows), default=0),
-                         "header": " | ".join(rows[0]) if rows else ""}
+                         "header": " | ".join(rows[0]) if rows else "", "columns": col_info}
                 if sus := suspects_for([r for b in parts + ([cap] if cap else []) for r in b.rows], text):
                     extra["suspect_numbers"] = sus
                 emit(anchor, "table", text, extra=extra, bbox=[round(v, 1) for v in (box.x0, box.y0, box.x1, box.y1)])
