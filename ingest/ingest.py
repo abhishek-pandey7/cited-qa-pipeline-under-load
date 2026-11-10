@@ -51,8 +51,9 @@ except Exception:  # not installed, or the encoding can't be fetched
 LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"}
 MATH_FONT = re.compile(r"^(CMMI|CMSY|CMEX|MSBM|MSAM|EUFM|EUSM|RSFS|txsys|txmia|txex|LibertineMath)|Math", re.I)
 BOLD_FONT = re.compile(r"Bold|-Medi|Semi[Bb]old|SemiBol|^CMBX|TB$|TBI$|Black|Heavy")
+SMALLCAPS_FONT = re.compile(r"^CMCSC|SmallCaps|SmCp|-SC$|Caps$", re.I)  # e.g. Moshi's third-level headings
 CAPTION = re.compile(r"^(Figure|Fig\.|Table)\s+([A-Z]?\d+)\s*[:.]")
-NUM_HEAD = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3}|[A-H](?:\.\d{1,2}){0,3})\.?\s+([A-Z][\w(].{0,110})$")
+NUM_HEAD = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3}|[A-H](?:\.\d{1,2}){0,3})\.?\s+([A-Z][\w(\-].{0,110})$")
 UNNUM_HEAD = re.compile(r"^(Abstract|References|Bibliography|Acknowledg(?:e)?ments?|Appendix(?:\s+[A-Z])?(?:[:.]?\s+\S.*)?)$")
 EQNUM = re.compile(r"\(\d{1,3}[a-z]?\)")
 MATH_SYM = re.compile(r"[=≤≥∑∏∫√∈∀∃⊤→←↦≈∝×∥∼]")
@@ -85,7 +86,7 @@ class Row:
     y1: float
     text: str
     size: float
-    bold_start: bool
+    bold_start: bool  # first span is bold or small caps: a heading style
     bold_chars: int
     math_chars: int
     chars: int
@@ -194,7 +195,7 @@ def rows_from_lines(lines: list[dict], body_font: str) -> list[Row]:
         rows.append(Row(
             x0=min(i[0] for i in g), y0=min(i[1] for i in g), x1=max(i[2] for i in g), y1=max(i[3] for i in g),
             text=re.sub(r"\s+", " ", "".join(parts)).strip(), size=size,
-            bold_start=bool(first["flags"] & 16 or BOLD_FONT.search(first["font"])),
+            bold_start=bool(first["flags"] & 16 or BOLD_FONT.search(first["font"]) or SMALLCAPS_FONT.search(first["font"])),
             bold_chars=bold_chars, math_chars=math_chars, chars=chars,
         ))
     return [r for r in rows if r.text]
