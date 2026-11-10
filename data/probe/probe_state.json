@@ -1,0 +1,553 @@
+{
+  "calls": 90,
+  "ledger": [
+    {
+      "t": "2026-11-10T06:24:17.3290932Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 125,
+      "call": 1
+    },
+    {
+      "t": "2026-11-10T06:24:17.5499018Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 108,
+      "call": 2
+    },
+    {
+      "t": "2026-11-10T06:24:18.3796254Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2585,
+      "call": 3
+    },
+    {
+      "t": "2026-11-10T06:24:18.5866443Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 105,
+      "call": 4
+    },
+    {
+      "t": "2026-11-10T06:24:19.1602924Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 783,
+      "call": 5
+    },
+    {
+      "t": "2026-11-10T06:24:19.3521115Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 688,
+      "call": 6
+    },
+    {
+      "t": "2026-11-10T06:24:19.8301837Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 737,
+      "call": 7
+    },
+    {
+      "t": "2026-11-10T06:24:20.3859186Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 795,
+      "call": 8
+    },
+    {
+      "t": "2026-11-10T06:24:33.9596767Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2460,
+      "call": 9
+    },
+    {
+      "t": "2026-11-10T06:24:34.6878728Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 2541,
+      "call": 10
+    },
+    {
+      "t": "2026-11-10T06:24:51.8230454Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2620,
+      "call": 11
+    },
+    {
+      "t": "2026-11-10T06:24:52.6477557Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 2633,
+      "call": 12
+    },
+    {
+      "t": "2026-11-10T06:25:19.8266458Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 3271,
+      "call": 13
+    },
+    {
+      "t": "2026-11-10T06:25:20.908913Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 3276,
+      "call": 14
+    },
+    {
+      "t": "2026-11-10T06:25:45.3024569Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 3763,
+      "call": 15
+    },
+    {
+      "t": "2026-11-10T06:25:46.0535287Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 3499,
+      "call": 16
+    },
+    {
+      "t": "2026-11-10T06:25:46.6579679Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 746,
+      "call": 17
+    },
+    {
+      "t": "2026-11-10T06:25:46.9819687Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 698,
+      "call": 18
+    },
+    {
+      "t": "2026-11-10T06:25:50.519836Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 790,
+      "call": 19
+    },
+    {
+      "t": "2026-11-10T06:25:51.2885009Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 827,
+      "call": 20
+    },
+    {
+      "t": "2026-11-10T06:26:16.5585415Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2659,
+      "call": 21
+    },
+    {
+      "t": "2026-11-10T06:26:17.2806717Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 2524,
+      "call": 22
+    },
+    {
+      "t": "2026-11-10T06:26:36.3735571Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2796,
+      "call": 23
+    },
+    {
+      "t": "2026-11-10T06:26:37.1797271Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 2682,
+      "call": 24
+    },
+    {
+      "t": "2026-11-10T06:27:07.0472964Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 3219,
+      "call": 25
+    },
+    {
+      "t": "2026-11-10T06:27:08.0590669Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 3484,
+      "call": 26
+    },
+    {
+      "t": "2026-11-10T06:27:30.7143405Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 3332,
+      "call": 27
+    },
+    {
+      "t": "2026-11-10T06:27:31.7210199Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 3571,
+      "call": 28
+    },
+    {
+      "t": "2026-11-10T06:27:32.156266Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 723,
+      "call": 29
+    },
+    {
+      "t": "2026-11-10T06:27:32.9458655Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 913,
+      "call": 30
+    },
+    {
+      "t": "2026-11-10T06:27:33.4277273Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 762,
+      "call": 31
+    },
+    {
+      "t": "2026-11-10T06:27:33.875302Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 795,
+      "call": 32
+    },
+    {
+      "t": "2026-11-10T06:27:57.1946665Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2487,
+      "call": 33
+    },
+    {
+      "t": "2026-11-10T06:27:58.3999047Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 2543,
+      "call": 34
+    },
+    {
+      "t": "2026-11-10T06:28:16.5573227Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2697,
+      "call": 35
+    },
+    {
+      "t": "2026-11-10T06:28:18.1096894Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 2713,
+      "call": 36
+    },
+    {
+      "t": "2026-11-10T06:28:46.2144812Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 3337,
+      "call": 37
+    },
+    {
+      "t": "2026-11-10T06:28:47.0456297Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 3412,
+      "call": 38
+    },
+    {
+      "t": "2026-11-10T06:29:11.3670553Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 3503,
+      "call": 39
+    },
+    {
+      "t": "2026-11-10T06:29:13.2704587Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 4268,
+      "call": 40
+    },
+    {
+      "t": "2026-11-10T06:29:13.7916157Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 656,
+      "call": 41
+    },
+    {
+      "t": "2026-11-10T06:29:18.1030978Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 686,
+      "call": 42
+    },
+    {
+      "t": "2026-11-10T06:29:18.7867509Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 836,
+      "call": 43
+    },
+    {
+      "t": "2026-11-10T06:29:21.1874755Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 891,
+      "call": 44
+    },
+    {
+      "t": "2026-11-10T06:30:20.3242018Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 535,
+      "call": 45
+    },
+    {
+      "t": "2026-11-10T06:30:20.6354618Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 112,
+      "call": 46
+    },
+    {
+      "t": "2026-11-10T06:31:22.989283Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 529,
+      "call": 47
+    },
+    {
+      "t": "2026-11-10T06:31:23.451154Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 111,
+      "call": 48
+    },
+    {
+      "t": "2026-11-10T06:31:24.4669779Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 7451,
+      "call": 49
+    },
+    {
+      "t": "2026-11-10T06:31:24.7244566Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 106,
+      "call": 50
+    },
+    {
+      "t": "2026-11-10T06:32:25.9657913Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 108,
+      "call": 53
+    },
+    {
+      "t": "2026-11-10T06:32:25.9845314Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 105,
+      "call": 51
+    },
+    {
+      "t": "2026-11-10T06:32:25.9971544Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 105,
+      "call": 54
+    },
+    {
+      "t": "2026-11-10T06:32:26.024332Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 119,
+      "call": 52
+    },
+    {
+      "t": "2026-11-10T06:32:26.0996859Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 112,
+      "call": 55
+    },
+    {
+      "t": "2026-11-10T06:32:26.3324991Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 109,
+      "call": 60
+    },
+    {
+      "t": "2026-11-10T06:32:26.340159Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 109,
+      "call": 61
+    },
+    {
+      "t": "2026-11-10T06:32:26.4548488Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 103,
+      "call": 62
+    },
+    {
+      "t": "2026-11-10T06:32:26.4622845Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 106,
+      "call": 56
+    },
+    {
+      "t": "2026-11-10T06:32:26.4730495Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 106,
+      "call": 65
+    },
+    {
+      "t": "2026-11-10T06:32:26.4966556Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 107,
+      "call": 59
+    },
+    {
+      "t": "2026-11-10T06:32:26.5309373Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 118,
+      "call": 57
+    },
+    {
+      "t": "2026-11-10T06:32:26.5601051Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 105,
+      "call": 63
+    },
+    {
+      "t": "2026-11-10T06:32:26.6100041Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 120,
+      "call": 58
+    },
+    {
+      "t": "2026-11-10T06:32:26.6234753Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 110,
+      "call": 64
+    },
+    {
+      "t": "2026-11-10T06:32:27.0000712Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 108,
+      "call": 72
+    },
+    {
+      "t": "2026-11-10T06:32:27.0966797Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 106,
+      "call": 73
+    },
+    {
+      "t": "2026-11-10T06:32:27.1316925Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 110,
+      "call": 69
+    },
+    {
+      "t": "2026-11-10T06:32:27.2364107Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 110,
+      "call": 68
+    },
+    {
+      "t": "2026-11-10T06:32:27.2542272Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 109,
+      "call": 75
+    },
+    {
+      "t": "2026-11-10T06:32:27.2890341Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 105,
+      "call": 71
+    },
+    {
+      "t": "2026-11-10T06:32:27.3376085Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 108,
+      "call": 70
+    },
+    {
+      "t": "2026-11-10T06:32:27.3518381Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 121,
+      "call": 74
+    },
+    {
+      "t": "2026-11-10T06:32:27.3736583Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 121,
+      "call": 66
+    },
+    {
+      "t": "2026-11-10T06:32:27.3949902Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 106,
+      "call": 67
+    },
+    {
+      "t": "2026-11-10T06:32:27.4574554Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 0,
+      "call": 79
+    },
+    {
+      "t": "2026-11-10T06:32:27.4650675Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 0,
+      "call": 84
+    },
+    {
+      "t": "2026-11-10T06:32:27.6277508Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 109,
+      "call": 85
+    },
+    {
+      "t": "2026-11-10T06:32:27.6400367Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 111,
+      "call": 78
+    },
+    {
+      "t": "2026-11-10T06:32:27.6588907Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 121,
+      "call": 81
+    },
+    {
+      "t": "2026-11-10T06:32:27.7494004Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 103,
+      "call": 80
+    },
+    {
+      "t": "2026-11-10T06:32:27.7723095Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 107,
+      "call": 83
+    },
+    {
+      "t": "2026-11-10T06:32:27.8486145Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 108,
+      "call": 82
+    },
+    {
+      "t": "2026-11-10T06:32:27.8621151Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 122,
+      "call": 77
+    },
+    {
+      "t": "2026-11-10T06:32:27.8739976Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 122,
+      "call": 76
+    },
+    {
+      "t": "2026-11-10T06:32:28.520784Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 0,
+      "call": 86
+    },
+    {
+      "t": "2026-11-10T06:32:29.9268563Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 102,
+      "call": 87
+    },
+    {
+      "t": "2026-11-10T06:32:30.6844505Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2560,
+      "call": 88
+    },
+    {
+      "t": "2026-11-10T06:33:32.6880857Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2633,
+      "call": 89
+    },
+    {
+      "t": "2026-11-10T06:33:33.0933738Z",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 115,
+      "call": 90
+    }
+  ],
+  "done": {
+    "t0": true,
+    "t1": true,
+    "t2": true,
+    "t3": true,
+    "t45": true,
+    "t6": true
+  }
+}
