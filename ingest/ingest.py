@@ -485,28 +485,33 @@ def column_model(frag_rows: list[list[tuple]]) -> list[list[float]]:
     leaves = []
     for i, frs in enumerate(hdr):
         others = [o for j, o in enumerate(hdr) if j != i]
-        for x0, x1, _ in frs:
+        for x0, x1, text in frs:
             # A cell overlapping two cells of any other header row spans columns:
             # a group header above them, or a group label below the header row.
             if all(sum(1 for g in o if min(x1, g[1]) - max(x0, g[0]) > 0) < 2 for o in others):
-                leaves.append([x0, x1])
-    cols: list[list[float]] = []
-    for x0, x1 in sorted(leaves):
+                leaves.append((x0, x1, i, text))
+    cols: list[list] = []  # [x0, x1, label]; stacked labels are joined top to bottom
+    parts: list[list] = []
+    for x0, x1, i, text in sorted(leaves):
         if cols and x0 <= cols[-1][1]:
             cols[-1][1] = max(cols[-1][1], x1)
+            parts[-1].append((i, text))
         else:
-            cols.append([x0, x1])
+            cols.append([x0, x1, ""])
+            parts.append([(i, text)])
+    for col, p in zip(cols, parts):
+        col[2] = " ".join(t for _, t in sorted(p))
     if not cols:
         return cols
     outside = sorted([x0, x1] for frs in frag_rows[len(hdr):] for x0, x1, _ in frs
                      if x1 < cols[0][0] - 2 or x0 > cols[-1][1] + 2)
-    extra: list[list[float]] = []
+    extra: list[list] = []
     for x0, x1 in outside:
         if extra and x0 <= extra[-1][1]:
             extra[-1][1] = max(extra[-1][1], x1)
         else:
-            extra.append([x0, x1])
-    cols = sorted(cols + extra)
+            extra.append([x0, x1, ""])
+    cols = sorted(cols + extra, key=lambda c: c[0])
 
     # The header can under-count: two sub-tables under one title, or numbers as
     # column headers. Split a column when its data cells form two or more
@@ -525,7 +530,7 @@ def column_model(frag_rows: list[list[tuple]]) -> list[list[float]]:
             else:
                 clusters.append([x0, x1, {r}])
         if len(clusters) >= 2 and all(len(c[2]) >= 2 for c in clusters):
-            split += [[c[0], c[1]] for c in clusters]
+            split += [[c[0], c[1], col[2]] for c in clusters]
         else:
             split.append(col)
     return split
@@ -536,9 +541,11 @@ def table_rows(page: fitz.Page, region: fitz.Rect, exclude: list[fitz.Rect], inf
     split each row into cells at wide gaps, then put each cell in the column
     (from the header's x-positions) whose slot holds its centre. A missing
     value leaves an empty cell instead of shifting the rest of the row left.
-    With fewer than two columns, rows are returned unaligned as before.
-    `info` receives: aligned, cols, collisions (two cells in one slot) and
-    spanning (a cell overlapping two columns, e.g. a merged cell)."""
+    A cell overlapping two or more columns (a merged cell or a group header)
+    goes into the first of them as "value [spans: A, B]", using the columns'
+    header labels. With fewer than two columns, rows are returned unaligned
+    as before. `info` receives: aligned, cols, collisions (two cells in one
+    slot) and spanning (cells marked as spanning)."""
     words = []
     for x0, y0, x1, y1, t, *_ in page.get_text("words"):
         c = fitz.Point((x0 + x1) / 2, (y0 + y1) / 2)
@@ -576,12 +583,18 @@ def table_rows(page: fitz.Page, region: fitz.Rect, exclude: list[fitz.Rect], inf
     for frs in frag_rows:
         row = [""] * len(cols)
         for x0, x1, t in frs:
-            i = sum(1 for b in bounds if (x0 + x1) / 2 > b)
+            over = [j for j, c in enumerate(cols) if min(x1, c[1]) - max(x0, c[0]) >= 3]
+            if len(over) >= 2:
+                # A merged cell: write it into the first column it overlaps and
+                # name every column it covers, e.g. "3.3 · 1018 [spans: EN-DE, EN-FR]".
+                i = over[0]
+                t = f"{t} [spans: {', '.join(cols[j][2] or f'column {j + 1}' for j in over)}]"
+                stats["spanning"] += 1
+            else:
+                i = sum(1 for b in bounds if (x0 + x1) / 2 > b)
             if row[i]:
                 stats["collisions"] += 1
             row[i] = (row[i] + " " + t).strip()
-            if sum(1 for c in cols if min(x1, c[1]) - max(x0, c[0]) >= 3) >= 2:
-                stats["spanning"] += 1
         out.append(row)
     if info is not None:
         info.update(stats)
