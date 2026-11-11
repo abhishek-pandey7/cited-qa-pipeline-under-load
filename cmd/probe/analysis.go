@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -403,34 +404,93 @@ func analyzeT2(recs []*groq.Record, fallbackTPM int) section {
 	return s
 }
 
+var requestedRe = regexp.MustCompile(`Requested (\d+)`)
+
+// sentTokens is a request's size as the service counted it: usage.prompt_tokens
+// when it ran, else the "Requested N" in a limit error, else chars/4.
+func sentTokens(rec *groq.Record) (int, string) {
+	if rec.PromptTokens != nil {
+		return *rec.PromptTokens, "usage.prompt_tokens"
+	}
+	if m := requestedRe.FindStringSubmatch(groq.ErrorMessage(rec)); m != nil {
+		if v, err := strconv.Atoi(m[1]); err == nil {
+			return v, `"Requested" in the error`
+		}
+	}
+	return rec.PromptTokensEst, "chars/4 estimate only"
+}
+
+// undersized reports an oversize attempt that the service ran and counted at
+// or under the limit: nothing oversized was sent, so it proves nothing.
+func undersized(ov *groq.Record, fallbackTPM int) (string, bool) {
+	limit := tokLimit(ov, fallbackTPM)
+	if ov.Status != http.StatusOK || ov.PromptTokens == nil || *ov.PromptTokens > limit {
+		return "", false
+	}
+	return fmt.Sprintf("it was sized by chars/4 (%d) but counted as %d real tokens, under the %d limit, so nothing oversized was sent.",
+		ov.PromptTokensEst, *ov.PromptTokens, limit), true
+}
+
+// followOf is the first t3 follow-up sent after ov.
+func followOf(recs []*groq.Record, ov *groq.Record) *groq.Record {
+	var f *groq.Record
+	for _, r := range recs {
+		if r.Test == "t3" && r.Label == "follow" && r.CallNo > ov.CallNo && (f == nil || r.CallNo < f.CallNo) {
+			f = r
+		}
+	}
+	return f
+}
+
 func analyzeT3(recs []*groq.Record, fallbackTPM int) section {
 	s := section{title: "Test 3: one request larger than the per-minute token limit"}
-	ov, f := latest(recs, "t3", "oversize"), latest(recs, "t3", "follow")
-	if ov == nil {
+	ovs := lastN(recs, "t3", "oversize", len(recs))
+	if len(ovs) == 0 {
 		s.add("Not run.")
 		return s
 	}
+	ov := ovs[len(ovs)-1]
+	for _, old := range ovs[:len(ovs)-1] {
+		if why, bad := undersized(old, fallbackTPM); bad {
+			pair := fmt.Sprintf("#%d", old.CallNo)
+			if f := followOf(recs, old); f != nil && f.CallNo < ov.CallNo {
+				pair += fmt.Sprintf("/#%d", f.CallNo)
+			}
+			s.add("Invalid attempt %s, kept in probe.jsonl but not used: %s", pair, why)
+		}
+	}
 	limit := tokLimit(ov, fallbackTPM)
+	size, src := sentTokens(ov)
 	kind := ""
 	if ov.LimitKind != "" {
 		kind = " (" + ov.LimitKind + ")"
 	}
-	s.add("A ~%d-token request (limit %d) returned HTTP %d%s: %s", ov.PromptTokensEst, limit, ov.Status, kind, truncate(groq.ErrorMessage(ov), 220))
+	msg := ""
+	if ov.Status != http.StatusOK {
+		msg = ": " + truncate(groq.ErrorMessage(ov), 220)
+	}
+	s.add("#%d: a %d-token request (%s; chars/4 estimate %d) against a limit of %d returned HTTP %d%s%s",
+		ov.CallNo, size, src, ov.PromptTokensEst, limit, ov.Status, kind, msg)
 	if ra := ov.Headers.Get(hRetry); ra != "" {
 		s.add("It still sent retry-after: %s, although retrying can never succeed.", ra)
 	}
-	if ov.Status == http.StatusOK {
-		s.doubt("the oversized request was accepted. The limit isn't a hard cap on a single request of this size.")
+	verb := "rejected"
+	if why, bad := undersized(ov, fallbackTPM); bad {
+		s.doubt("#%d is invalid: %s Rerun with -only t3 -redo and a higher -t3-tokens.", ov.CallNo, why)
+		verb = "accepted"
+	} else if ov.Status == http.StatusOK {
+		s.add("It was accepted: one request larger than the whole per-minute limit went through.")
+		verb = "accepted"
 	}
-	if f != nil {
+	if f := followOf(recs, ov); f != nil {
 		if spent, ok := charged(f, limit); ok {
 			rem, _ := hdr(f, hRemTok)
-			s.add("The next call saw %d of %d tokens remaining.", rem, limit)
+			s.add("The follow-up #%d saw %d of %d tokens remaining.", f.CallNo, rem, limit)
 			switch {
-			case spent <= ov.PromptTokensEst/5:
-				s.add("The rejected request did not spend tokens.")
-			case spent >= ov.PromptTokensEst/2:
-				s.add("The rejected request spent tokens anyway (about %d).", spent)
+			case spent <= size/5:
+				s.add("The %s request did not spend tokens.", verb)
+			case spent >= size/2:
+				s.add("The %s request spent tokens (about %d).", verb, spent)
 			default:
 				s.doubt("about %d tokens were counted, between a fifth and half of the request.", spent)
 			}

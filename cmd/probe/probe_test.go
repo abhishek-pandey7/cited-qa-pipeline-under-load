@@ -323,3 +323,67 @@ func TestProbeEndToEndAgainstFakeGroq(t *testing.T) {
 		t.Fatalf("calls were made past the cap: %d lines", n)
 	}
 }
+
+func intp(v int) *int { return &v }
+
+func TestEstimateForAimsAtRealTokens(t *testing.T) {
+	// No history: the measured 0.79 ratio.
+	if got, _ := estimateFor(9500, nil); got != 12026 {
+		t.Fatalf("fallback estimate = %d, want 12026", got)
+	}
+	// History on the line real = 0.75*est + 50 must be inverted exactly.
+	var hist []*groq.Record
+	for _, est := range []int{3000, 4000, 9600} {
+		hist = append(hist, &groq.Record{Status: 200, PromptTokensEst: est, PromptTokens: intp(est*3/4 + 50)})
+	}
+	// Small calls, failures and calls without usage are ignored.
+	hist = append(hist,
+		&groq.Record{Status: 200, PromptTokensEst: 700, PromptTokens: intp(650)},
+		&groq.Record{Status: 413, PromptTokensEst: 12000},
+		&groq.Record{Status: 200, PromptTokensEst: 5000})
+	got, how := estimateFor(9500, hist)
+	if got != 12600 || !strings.Contains(how, "fit over 3 earlier calls") {
+		t.Fatalf("estimateFor = %d (%s), want 12600 from a fit over 3 calls", got, how)
+	}
+}
+
+func TestT3SummaryMarksUndersizedAttempt(t *testing.T) {
+	h := func(rem string) http.Header {
+		x := http.Header{}
+		x.Set("x-ratelimit-limit-tokens", "8000")
+		x.Set("x-ratelimit-remaining-tokens", rem)
+		return x
+	}
+	recs := []*groq.Record{
+		// The first attempt as recorded: accepted at 7,436 real tokens.
+		{Test: "t3", Label: "oversize", CallNo: 49, Status: 200, PromptTokensEst: 9620, PromptTokens: intp(7436), Headers: h("500")},
+		{Test: "t3", Label: "follow", CallNo: 50, Status: 200, PromptTokensEst: 20, PromptTokens: intp(89), Headers: h("552")},
+		// The rerun: rejected with 413.
+		{Test: "t3", Label: "oversize", CallNo: 91, Status: 413, PromptTokensEst: 12326, Headers: h("8000"), LimitKind: "TPM",
+			ErrorBody: `{"error":{"message":"Request too large for model openai/gpt-oss-20b on tokens per minute (TPM): Limit 8000, Requested 9512, please reduce your message size and try again."}}`},
+		{Test: "t3", Label: "follow", CallNo: 92, Status: 200, PromptTokensEst: 20, PromptTokens: intp(89), Headers: h("7960")},
+	}
+	s := analyzeT3(recs, 8000)
+	text := strings.Join(s.lines, "\n")
+	for _, want := range []string{
+		"Invalid attempt #49/#50, kept in probe.jsonl but not used",
+		"counted as 7436 real tokens, under the 8000 limit",
+		`#91: a 9512-token request ("Requested" in the error; chars/4 estimate 12326) against a limit of 8000 returned HTTP 413 (TPM)`,
+		"The follow-up #92 saw 7960 of 8000 tokens remaining.",
+		"The rejected request did not spend tokens.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("summary is missing %q\n%s", want, text)
+		}
+	}
+	if len(s.unsure) != 0 {
+		t.Errorf("a valid rerun should leave nothing to check by hand: %v", s.unsure)
+	}
+
+	// With only the first attempt, the summary must call it invalid, not a finding.
+	s = analyzeT3(recs[:2], 8000)
+	text = strings.Join(s.lines, "\n")
+	if !strings.Contains(text, "#49 is invalid") || strings.Contains(text, "rejected request") {
+		t.Errorf("first attempt alone:\n%s", text)
+	}
+}

@@ -51,6 +51,7 @@ type runner struct {
 	st           *store
 	pc           *pacer
 	logw         *jsonlWriter
+	logPath      string
 	out          io.Writer
 	now          func() time.Time
 	sleep        func(time.Duration)
@@ -288,11 +289,21 @@ func (r *runner) t2(ctx context.Context) error {
 }
 
 // t3: a single request bigger than the whole per-minute token budget, then a
-// tiny call to see whether the rejected one spent anything.
+// tiny call to see whether the rejected one spent anything. The size aims at
+// -t3-tokens real tokens. chars/4 overshoots the real count, and the first
+// attempt, sized by chars/4 alone, was only 7,436 real tokens: under the
+// 8,000 limit. So the chars/4 size to send comes from earlier calls' usage.
 func (r *runner) t3(ctx context.Context) error {
 	m := r.cfg.small
 	r.waitIdle(m)
-	size := r.pc.limit(m) * 6 / 5
+	limit := r.pc.limit(m)
+	if r.cfg.t3Tokens <= limit {
+		return fmt.Errorf("-t3-tokens %d is not above the per-minute limit (%d), so the test would prove nothing", r.cfg.t3Tokens, limit)
+	}
+	hist, _ := readRecords(r.logPath)
+	size, how := estimateFor(r.cfg.t3Tokens, hist)
+	fmt.Fprintf(r.out, "     aiming for %d real tokens against a limit of %d: %s, so sending about %d by chars/4\n",
+		r.cfg.t3Tokens, limit, how, size)
 	if _, err := r.call(ctx, "t3", "oversize", r.askOK(m, size, 64)); err != nil {
 		return err
 	}

@@ -13,6 +13,11 @@
 //	go run ./cmd/probe            # run every test not yet done (needs GROQ_API_KEY)
 //	go run ./cmd/probe -summary   # summarise probe.jsonl; no calls
 //	go run ./cmd/probe -scan      # list daily-limit 429s in probe.jsonl and daily_limit_429.jsonl
+//
+// Rerunning one test appends to probe.jsonl; earlier records stay. The Test 3
+// rerun (the first attempt was under the limit) used:
+//
+//	go run ./cmd/probe -only t3 -redo -cap 94
 package main
 
 import (
@@ -38,7 +43,7 @@ type config struct {
 	only, filler         string
 	capCalls, capTokens  int
 	latencyN, burstExtra int
-	tpm                  int
+	tpm, t3Tokens        int
 	idle, timeout        time.Duration
 
 	redo, dryRun, summary, scan, noStreamOptions bool
@@ -48,7 +53,7 @@ func defaultConfig() config {
 	return config{
 		dir: filepath.Join("data", "probe"), keyEnv: "GROQ_API_KEY", baseURL: groq.DefaultBaseURL,
 		big: "openai/gpt-oss-120b", small: "openai/gpt-oss-20b",
-		capCalls: 60, capTokens: 150_000, burstExtra: 20, tpm: 8000,
+		capCalls: 60, capTokens: 150_000, burstExtra: 20, tpm: 8000, t3Tokens: 9500,
 		idle: 61 * time.Second, timeout: 120 * time.Second,
 	}
 }
@@ -75,6 +80,7 @@ func main() {
 	flag.IntVar(&cfg.latencyN, "latency-n", 0, "latency calls per model (0: as many as fit under the cap, at most 20)")
 	flag.IntVar(&cfg.burstExtra, "burst-extra", cfg.burstExtra, "most calls to add after the 15 in-flight calls while looking for a 429")
 	flag.IntVar(&cfg.tpm, "tpm", cfg.tpm, "tokens-per-minute limit to assume until a header reports it")
+	flag.IntVar(&cfg.t3Tokens, "t3-tokens", cfg.t3Tokens, "real prompt tokens Test 3 aims for; must be above the per-minute limit")
 	flag.DurationVar(&cfg.idle, "idle", cfg.idle, "idle time that counts as a full per-minute budget")
 	flag.DurationVar(&cfg.timeout, "timeout", cfg.timeout, "per-call timeout")
 	flag.BoolVar(&cfg.redo, "redo", false, "rerun tests already marked done (still within the cap)")
@@ -188,7 +194,7 @@ func run(ctx context.Context, cfg config, d deps, args []string) error {
 		pc.share(cfg.big, cfg.small)
 	}
 	r := &runner{
-		cfg: cfg, c: c, st: st, pc: pc, logw: logw, out: d.out, now: d.now, sleep: d.sleep,
+		cfg: cfg, c: c, st: st, pc: pc, logw: logw, logPath: p.log, out: d.out, now: d.now, sleep: d.sleep,
 		rng: rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 0x5eed)), src: src,
 		latencyN: n, includeUsage: !cfg.noStreamOptions,
 	}

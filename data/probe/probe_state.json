@@ -1,5 +1,5 @@
 {
-  "calls": 90,
+  "calls": 92,
   "ledger": [
     {
       "t": "2026-11-10T06:24:17.3290932Z",
@@ -540,6 +540,18 @@
       "model": "openai/gpt-oss-120b",
       "tokens": 115,
       "call": 90
+    },
+    {
+      "t": "2026-11-11T06:49:59.6811765Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 0,
+      "call": 91
+    },
+    {
+      "t": "2026-11-11T06:49:59.8930687Z",
+      "model": "openai/gpt-oss-20b",
+      "tokens": 106,
+      "call": 92
     }
   ],
   "done": {

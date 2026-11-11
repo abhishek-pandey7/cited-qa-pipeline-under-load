@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"strings"
 
@@ -113,6 +115,52 @@ func (r *runner) realistic(model string, size int, effort string, maxOut int) gr
 func (r *runner) askOK(model string, size, maxOut int) groq.Request {
 	return r.build(model, "["+nonce()+"] "+systemPrompt, size,
 		"Ignore the passages and reply with the single word OK.", "low", maxOut, r.rng)
+}
+
+// fallbackRatio is real over chars/4 prompt tokens, measured on the first
+// probe run (calls of 3,000+ estimated tokens). The ratio drifts down with
+// size, so a fit over real calls is preferred when there is one.
+const fallbackRatio = 0.79
+
+// estimateFor returns the chars/4 size to build so the service counts about
+// target prompt tokens. It fits real = a*est + b over earlier successful calls
+// of 2,000+ estimated tokens, and falls back to fallbackRatio without them.
+func estimateFor(target int, hist []*groq.Record) (int, string) {
+	var xs, ys []float64
+	for _, r := range hist {
+		if r.Status == http.StatusOK && r.PromptTokens != nil && r.PromptTokensEst >= 2000 {
+			xs = append(xs, float64(r.PromptTokensEst))
+			ys = append(ys, float64(*r.PromptTokens))
+		}
+	}
+	if a, b, ok := fitLine(xs, ys); ok && a > 0.5 && a < 1.5 {
+		return int(math.Ceil((float64(target) - b) / a)),
+			fmt.Sprintf("a fit over %d earlier calls gives real = %.4f x chars/4 %+.0f", len(xs), a, b)
+	}
+	return int(math.Ceil(float64(target) / fallbackRatio)),
+		fmt.Sprintf("no usable earlier calls, so real = %.2f x chars/4", fallbackRatio)
+}
+
+// fitLine is an ordinary least-squares line y = a*x + b. ok is false with
+// fewer than two distinct x values.
+func fitLine(xs, ys []float64) (a, b float64, ok bool) {
+	n := float64(len(xs))
+	if len(xs) < 2 || len(xs) != len(ys) {
+		return 0, 0, false
+	}
+	var sx, sy, sxx, sxy float64
+	for i := range xs {
+		sx += xs[i]
+		sy += ys[i]
+		sxx += xs[i] * xs[i]
+		sxy += xs[i] * ys[i]
+	}
+	den := n*sxx - sx*sx
+	if den <= 1e-9*n*sxx {
+		return 0, 0, false
+	}
+	a = (n*sxy - sx*sy) / den
+	return a, (sy - a*sx) / n, true
 }
 
 func (r *runner) tiny(model string, maxOut int) groq.Request {
