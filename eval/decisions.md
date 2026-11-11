@@ -106,3 +106,18 @@ Rerun, #91/#92 (`go run ./cmd/probe -only t3 -redo -cap 94`):
 - It still sent retry-after: 12, although a retry can never succeed.
 
 For the pipeline: treat 413 as final and never retry it, whatever retry-after says. Keep every request under 8,000 counted tokens on gpt-oss-20b, measured with the real-token ratio, not chars/4.
+
+## Offline retrieval check: trap results (2026-11-11)
+
+From `docs/retrieval-check.md` (`python -I retrieval/check.py`, no API calls): BM25 over piece sizes 256, 512 and 1024, each indexed as chunk text only and as text with the paper title and section prepended. Six settings.
+
+Traps, judged by the rule above (claimed only if the offline test shows them failing):
+- **Q16 is claimed.** It fails at k=1 in all six settings. Rank 1 is the §6.1 sentence "our big model achieves a BLEU score of 41.0" (p8). The abstract with 41.8 is rank 2. From k=2 on, both numbers reach the model, so the draft has to choose between them.
+- **Q17 is not claimed.** The designed lure, Attention's 6-layer encoder (p3), never appears near the top, because the question names H-Net. Naming the paper keeps the question self-contained and also removes the cross-paper lure for BM25. What does happen: in 5 of 6 settings, rank 1 is another H-Net chunk about encoders and decoders without the "four layers" sentence, and the gold chunk is at rank 2 to 4. That is a within-paper miss at k=1, not the trap I designed.
+- **Q18 is not claimed.** The abstract is rank 1 in all six settings, as predicted before the run.
+
+Failures found that were not designed as traps (candidates for "How this library will mislead a naive retriever"):
+- **Q10, vocabulary mismatch.** The question says "parameters"; Table 3's header says "params ×10⁶". The chunk holding 213 first appears at rank 3 to 8, depending on the setting.
+- **Q12, answer split across chunks.** The sentence holding both 49.7 and 54.3 (p29-30) ranks 21st at 256/text and 10th at 256/title+section. A page-level hit is misleading here: p33 has both numbers, but in two chunks (Tables 11a and 11b), so one chunk on p33 covers both page groups while holding only 49.7.
+
+Recall@k alone cannot choose between settings: every setting retrieves all 17 answerable questions' pages by k=5. The questions reuse the papers' own wording. What separates the settings is whether a top-k chunk holds the gold value, and the context size.
