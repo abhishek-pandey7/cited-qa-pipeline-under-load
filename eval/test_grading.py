@@ -98,6 +98,7 @@ class Change2Normalisation(unittest.TestCase):
         self.assertEqual(g.normalize("5 · 10−3"), "5 x 10-3")
         self.assertEqual(g.normalize("5 × 10⁻³"), "5 x 10^-3")
         self.assertEqual(g.normalize("10–20% — N⁰ = 3"), "10-20% - n^0 = 3")
+        self.assertEqual(g.normalize("N₀ = 3"), "n_0 = 3")  # subscripts, like superscripts
 
     def test_q10_accepts_213M(self):
         self.assertEqual(g.check("Q10", "213M parameters, 3.5 days"), "pass")
@@ -107,6 +108,9 @@ class Change2Normalisation(unittest.TestCase):
         self.assertEqual(g.check("Q11", "5 · 10−3 and N0 = 3"), "pass")
         self.assertEqual(g.check("Q11", "5 × 10⁻³; N⁰ = 3"), "pass")
         self.assertEqual(g.check("Q11", "0.005, N^0=3"), "pass")
+        # Bug found after the eval run: both s512 Q11 replies wrote N with a subscript zero.
+        self.assertEqual(g.check("Q11", "a learning rate of 5 · 10⁻³ and a downsampling ratio of N₀ = 3"), "pass")
+        self.assertEqual(g.check("Q11", "5e-3 and N₀ = 30"), "fail")
         self.assertEqual(g.check("Q11", "5 · 10−3 and 3"), "fail")          # bare 3
         self.assertEqual(g.check("Q11", "5e-3, with 3 encoder layers"), "fail")
         self.assertEqual(g.check("Q11", "N0 = 3 and a learning rate of 3e-4"), "fail")

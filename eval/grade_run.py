@@ -77,18 +77,43 @@ def blind_reply(text: str) -> str:
     return CHUNK_NUMBER.sub(r"\1", text)
 
 
+def excluded(run: Path) -> dict[str, str]:
+    """request_id -> scope from <run>/excluded.csv: "row" (moved out of
+    results.csv entirely) or "latency" (graded, timing left out)."""
+    path = run / "excluded.csv"
+    if not path.exists():
+        return {}
+    _, rows = read_results(path)
+    return {r["request_id"]: r["scope"] for r in rows}
+
+
+def pending_in_blind_files(run: Path) -> set[str]:
+    """Request ids already sent to a blind file that hasn't been applied yet."""
+    pending = set()
+    for key_path in sorted((run / "hand").glob("key-*.csv")):
+        _, keys = read_results(key_path)
+        _, blind = read_results(key_path.with_name(key_path.name.replace("key-", "blind-", 1)))
+        labelled = {b["blind_id"] for b in blind if b.get("label", "").strip()}
+        pending |= {k["request_id"] for k in keys if k["blind_id"] not in labelled}
+    return pending
+
+
 def grade_run(run: Path, questions: dict, seed: int | None = None, out=sys.stdout) -> Path | None:
     answers = read_answers(run / "answers.jsonl")
     header, rows = read_results(run / "results.csv")
     if "answer_grade" not in header or "request_id" not in header:
         raise SystemExit(f"{run / 'results.csv'}: needs request_id and answer_grade columns")
     by_id = {r["request_id"]: r for r in rows}
+    gone = {rid for rid, scope in excluded(run).items() if scope == "row"}
+    waiting = pending_in_blind_files(run)
     counts: dict[str, int] = {}
     hand = []
     for a in answers:
+        if a["request_id"] in gone:
+            continue  # moved to excluded.csv; its raw lines stay in answers.jsonl
         row = by_id.get(a["request_id"])
         if row is None:
-            raise SystemExit(f"{a['request_id']} is in answers.jsonl but not in results.csv")
+            raise SystemExit(f"{a['request_id']} is in answers.jsonl but not in results.csv or excluded.csv")
         if not is_eval(a["scenario"]):
             row["answer_grade"] = "not_graded"
             continue
@@ -102,8 +127,9 @@ def grade_run(run: Path, questions: dict, seed: int | None = None, out=sys.stdou
                 label = row["answer_grade"]  # graded by hand before: keep it
             else:
                 row["answer_grade"] = ""
-                hand.append((a, q))
                 counts["hand"] = counts.get("hand", 0) + 1
+                if a["request_id"] not in waiting:  # already in an unapplied blind file
+                    hand.append((a, q))
                 continue
         row["answer_grade"] = label
         counts[label] = counts.get(label, 0) + 1
@@ -111,7 +137,10 @@ def grade_run(run: Path, questions: dict, seed: int | None = None, out=sys.stdou
     print(f"Graded {sum(counts.values())} eval rows in {run / 'results.csv'}: "
           + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())), file=out)
     if not hand:
-        print("No rows need hand grading.", file=out)
+        if counts.get("hand"):
+            print(f"{counts['hand']} row(s) await labels in an existing blind file under {run / 'hand'}.", file=out)
+        else:
+            print("No rows need hand grading.", file=out)
         return None
 
     rng = random.Random(seed if seed is not None else secrets.randbits(64))

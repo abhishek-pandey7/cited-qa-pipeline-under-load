@@ -65,6 +65,7 @@ type Result struct {
 	PartsDropped        []string // parts understand wrote with numbers not in the question
 	Unverified          bool
 	DailyLimited        bool    // ended by a daily limit; a run that stops at the daily budget doesn't record it
+	SendLagMS           float64 // actual send minus scheduled arrival: the load generator running late
 	UntrackedMS         float64 // time between recorded spans, itself recorded as untracked spans
 	Notes               []string
 	Error               string
@@ -123,6 +124,10 @@ func (p *Pipeline) Run(parent context.Context, id, scenario string, q Question, 
 		RequestID: id, Scenario: scenario, Source: p.source, Setting: p.setting.Name,
 		QuestionID: q.ID, Question: q.Text, Arrival: arrival,
 	}}
+	// Arrival is the scheduled time. If the request starts late (a paused
+	// process, a sleeping machine), the lag is a span of its own.
+	lag := rs.tr.startAt(KindQueue, "send_lag", arrival).end(nil)
+	rs.res.SendLagMS = lag.DurMS
 	ctx, cancel := context.WithDeadline(parent, arrival.Add(p.cfg.Deadline()))
 	defer cancel()
 	if !rs.admit(ctx) {
@@ -150,7 +155,7 @@ func (rs *run) memory(ctx context.Context, q Question) *Result {
 }
 
 func (rs *run) admit(ctx context.Context) bool {
-	sp := rs.tr.startAt(KindQueue, "admit", rs.tr.arrival)
+	sp := rs.tr.start(KindQueue, "admit")
 	ahead := rs.p.waiting.Add(1) - 1
 	attrs := map[string]any{"waiting_ahead": ahead, "in_flight": len(rs.p.sem)}
 	defer rs.p.waiting.Add(-1)

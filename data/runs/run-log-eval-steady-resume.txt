@@ -1,0 +1,22 @@
+Resume: 59 of 60 requests already in results.csv; 1 to send.
+Scenario eval-steady, source real (https://api.groq.com/openai/v1), 1 request(s), one every 30s (about 0s), max 4 at once.
+  setting s256-ts-k5: data\index\s256-o32, fields title_section, k=5; tool python -I retrieval/bm25.py --index data\index\s256-o32 --fields title_section --k 5 - (query on stdin)
+  setting s512-ts-k3: data\index\s512-o64, fields title_section, k=3; tool python -I retrieval/bm25.py --index data\index\s512-o64 --fields title_section --k 3 - (query on stdin)
+  setting s512-ts-k5: data\index\s512-o64, fields title_section, k=5; tool python -I retrieval/bm25.py --index data\index\s512-o64 --fields title_section --k 5 - (query on stdin)
+  understand openai/gpt-oss-20b     max_completion_tokens  512, effort low    timeouts first 4s, stall 1.5s, total 6.586s
+  decide     openai/gpt-oss-120b    max_completion_tokens 1024, effort low    timeouts first 4s, stall 1.5s, total 9.172s
+  draft      openai/gpt-oss-120b    max_completion_tokens 1024, effort low    timeouts first 4s, stall 1.5s, total 9.172s
+  verify     openai/gpt-oss-20b     max_completion_tokens  512, effort low    timeouts first 4s, stall 1.5s, total 6.586s
+Deadline 30s per request; tool timeout 1.5s x 2 attempts; cache write; stop at a daily 429: true; outputs in data/runs
+
+Projected use, an upper bound: every question answered in one round, draft seeing all passages.
+Each redraft would add a draft and a verify; each refusal saves both.
+  s512-ts-k3: retrieved context X mean 1499, max 1499 tokens over 1 questions
+  model                         last 24 h           this run            after   daily budget   headroom
+  openai/gpt-oss-120b     184124 ( 121 calls)     4558 (   2 calls)           188682         200000      11318
+  openai/gpt-oss-20b      121028 ( 116 calls)     2619 (   2 calls)           123647         200000      76353
+  Daily budgets are from the account's limits page: no header reports tokens per day. Last 24 h is from data/probe/probe.jsonl, data/runs
+Keeping the machine awake until the run ends.
+Q12 s512-ts-k3 001        ok           first   1456 ms (draft -) total   1456 ms untracked 1.6 ms retries 0 tokens 2512/278 calls 2 | The three papers do not say. I searched them and found no passage that...
+
+Sent 1, recorded 1, not recorded 0, not sent 0. Most untracked time in one request: 1.6 ms.

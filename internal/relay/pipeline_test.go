@@ -218,6 +218,30 @@ func TestUntrackedTimeIsSmall(t *testing.T) {
 	}
 }
 
+// A request that starts after its scheduled arrival records the lag as a
+// send_lag span, and its deadline still counts from the scheduled arrival.
+func TestSendLagIsRecorded(t *testing.T) {
+	h := newHarness(t, happy, nil)
+	reqSeq++
+	arrival := time.Now().Add(-1500 * time.Millisecond)
+	r := h.p.Run(context.Background(), fmt.Sprintf("eval-test-%03d", reqSeq), "eval-test", Question{ID: "Q01", Text: testQuestion}, arrival)
+	if err := h.out.Write(r); err != nil {
+		t.Fatal(err)
+	}
+	lag := h.spans(r, KindQueue, "send_lag")
+	if len(lag) != 1 || lag[0].StartMS != 0 || r.SendLagMS < 1500 || r.SendLagMS > 1600 || lag[0].DurMS != r.SendLagMS {
+		t.Fatalf("send lag %.1f ms, spans %+v", r.SendLagMS, lag)
+	}
+	if r.Status != StatusOK || r.TotalMS < 1500 {
+		t.Fatalf("status %s total %.0f ms", r.Status, r.TotalMS)
+	}
+	// An on-time request is never flagged by the run summary's 1 s warning.
+	// (One sample can still catch a scheduler pause: 14.5 ms seen under load.)
+	if r := h.ask(testQuestion); r.SendLagMS >= 1000 {
+		t.Fatalf("on-time request lagged %.3f ms", r.SendLagMS)
+	}
+}
+
 func TestRefusePathSkipsDraftAndVerify(t *testing.T) {
 	h := newHarness(t, with(happy, StepDecide, 0, fakeReply{Content: decideRefuse}), nil)
 	r := h.ask("What inference speed did the Transformer reach on one GPU?")
@@ -372,7 +396,7 @@ func TestQueueWaitCountsAgainstTheDeadline(t *testing.T) {
 	h.p.sem <- struct{}{} // a request already holds the only worker slot
 	r := h.ask(testQuestion)
 	<-h.p.sem
-	q := h.spans(r, KindQueue, "")
+	q := h.spans(r, KindQueue, "admit")
 	if r.Status != StatusTimeout || len(q) != 1 || q[0].Attrs["gave_up"] != true || q[0].DurMS < 190 || h.llm.count("") != 0 {
 		t.Fatalf("status %s queue %+v calls %d", r.Status, q, h.llm.count(""))
 	}
@@ -508,7 +532,7 @@ func TestSpansAddUpToTotal(t *testing.T) {
 	}
 	queued := false
 	for _, r := range results {
-		if q := h.spans(r, KindQueue, ""); q[0].DurMS > 5 {
+		if q := h.spans(r, KindQueue, "admit"); q[0].DurMS > 5 {
 			queued = true
 		}
 	}

@@ -122,6 +122,31 @@ class GradeRun(unittest.TestCase):
         self.assertIsNone(grade_run(self.run_dir, self.q, seed=1, out=io.StringIO()))
         self.assertEqual(self.results()["r6"]["answer_grade"], "refused_correctly")
 
+    def test_a_second_pass_does_not_blind_pending_rows_again(self):
+        first = grade_run(self.run_dir, self.q, seed=1, out=io.StringIO())
+        log = io.StringIO()
+        self.assertIsNone(grade_run(self.run_dir, self.q, seed=2, out=log), "the same rows were blinded twice")
+        self.assertIn("await labels in an existing blind file", log.getvalue())
+        self.assertEqual(len(list((self.run_dir / "hand").glob("blind-*.csv"))), 1)
+        self.assertTrue(first.exists())
+
+    def test_excluded_rows_are_skipped(self):
+        # r4 moved out of results.csv into excluded.csv (scope row): no error, not graded.
+        header, rows = HEADER, self.results()
+        moved = rows.pop("r4")
+        with (self.run_dir / "results.csv").open("w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=header, lineterminator="\n")
+            w.writeheader()
+            w.writerows(rows.values())
+        with (self.run_dir / "excluded.csv").open("w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=["scope", "reason"] + header, lineterminator="\n")
+            w.writeheader()
+            w.writerow({"scope": "row", "reason": "test", **moved})
+        grade_run(self.run_dir, self.q, seed=1, out=io.StringIO())
+        res = self.results()
+        self.assertNotIn("r4", res)
+        self.assertEqual(res["r1"]["answer_grade"], "correct")
+
     def test_apply_rejects_a_label_that_cannot_apply(self):
         blind = grade_run(self.run_dir, self.q, seed=1, out=io.StringIO())
         self.fill(blind, {"r6": "correct"})  # Q13 is unanswerable: correct is not a label for it

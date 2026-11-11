@@ -160,6 +160,22 @@ func TestRunEndToEndWithTheRealTool(t *testing.T) {
 	}
 }
 
+func TestLateSendsAreFlagged(t *testing.T) {
+	rs := []*relay.Result{{RequestID: "a", SendLagMS: 0.3}, nil, {RequestID: "b", SendLagMS: 6633}, {RequestID: "c", SendLagMS: 1000}}
+	late := lateSends(rs, time.Second)
+	if len(late) != 1 || late[0].RequestID != "b" {
+		t.Fatalf("late %v", late)
+	}
+}
+
+func TestKeepAwake(t *testing.T) {
+	release, err := keepAwake()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}
+
 // use24h counts real calls inside the window from probe logs and traces,
 // and skips cache hits.
 func TestUse24h(t *testing.T) {

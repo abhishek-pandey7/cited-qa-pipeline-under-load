@@ -138,3 +138,18 @@ Rerun of Q01 and Q12 at s512-ts-k5 after both changes (`data/runs/smoke-after/`)
 - **Q12: fix 1 did not work.** The same 5 chunks were retrieved, including #0071 at rank 3. Decide refused again: "The passages do not provide the Helium text model's 5-shot MMLU score from Table 2." Still refused_wrongly. #0071 gives 54.3 "with Helium" but doesn't say 5-shot; only Table 7's caption (#0068) says "MMLU is evaluated in a 5-shot setting". Decide ran at reasoning_effort low and used 54 reasoning tokens. Not fixed yet.
 
 **Q12 is left as refused_wrongly; I stopped tuning it.** #0071 gives 54.3 "with Helium" but never says 5-shot, so decide has to join it with Table 7's caption (#0068) to answer. The options left were to raise decide's reasoning effort for every question or to keep rewording its prompt until Q12 passes. Either would be tuning on the test set to fix one question. Q12 is reported as the pipeline answers it, and it goes in the write-up as a failure: the answer is split across chunks, and the table the question names is never retrieved (Table 2 ranks 20th at s512-ts-k5). decide's and verify's reasoning is now kept in the trace, so the next refusal can be read rather than guessed at.
+
+## After the eval run (2026-11-11)
+
+**Grader bug fix: subscript digits.** I found this after the run, in `data/runs/` from `eval-steady`. Both s512 Q11 replies wrote the ratio as "N₀ = 3", with a subscript zero. `normalize()` turned superscripts into plain digits but not subscripts, so `N0_EQUALS_3` never matched and two correct answers were graded wrong. Fix: a run of subscript digits (and ₋ ₊) becomes `_` plus plain digits, the way superscripts become `^` plus plain digits ("N₀" → "n_0"). A test checks "N₀ = 3", and a bare 3 still fails ("N₀ = 30"). No gold answer and no pattern changed.
+- eval-steady-20261111T100533-032 (Q11, s512-ts-k3): wrong → correct.
+- eval-steady-20261111T100533-033 (Q11, s512-ts-k5): wrong → correct.
+- Q11 at s256-ts-k5 wrote "N^0 = 3" and was already correct.
+
+**Q16's rule is unchanged.** The s512-ts-k3 reply (eval-steady-20261111T100533-047) stays wrong. It says "achieves a BLEU score of 41.0 … another statement reports 41.8 … so the values differ": it names both values but picks 41.0. The gold note says an answer that notes the conflict and picks 41.8 is correct, and that 41.0 alone is wrong. Widening the conflict words to include "differ" would pass this reply, so I left the list as it is.
+
+**Modern Standby during the run.** The Windows System log shows Kernel-Power 506 "The system is entering Modern Standby" at 15:52:24 IST and 507 "The system is exiting Modern Standby" at 15:53:11 IST. Both affected rows are listed in `data/runs/excluded.csv` with the reason; their raw lines stay in traces.jsonl and answers.jsonl.
+- eval-steady-20261111T100533-035 (Q12, s512-ts-k3), scope **row**. It was scheduled at 15:52:33 IST and sent on resume about 37 s late, after its 30 s deadline had passed: a timeout with 0 calls. This is not a measurement of the pipeline, so the row was moved out of results.csv and rerun with `-resume` as eval-steady-20261111T111330-001. That rerun was refused like the other two settings ("The three papers do not say"), refused_wrongly.
+- eval-steady-20261111T100533-036 (Q12, s512-ts-k5), scope **latency**. It was scheduled at 15:53:03 IST and sent 6.6 s late on resume. Its answer and grade stand (refused_wrongly), but its timing is left out of the Table 3 percentiles.
+
+Runs now ask Windows to stay awake (SetThreadExecutionState). Each request also records its send lag (actual send minus scheduled arrival) as a span, and the run summary flags any lag over 1 s.

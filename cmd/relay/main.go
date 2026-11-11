@@ -187,6 +187,12 @@ func run(ctx context.Context, out io.Writer, o options) error {
 	if err != nil {
 		return err
 	}
+	if release, err := keepAwake(); err != nil {
+		fmt.Fprintf(out, "WARNING: could not keep the machine awake (%v); a sleep would show up as send lag.\n", err)
+	} else {
+		defer release()
+		fmt.Fprintln(out, "Keeping the machine awake until the run ends.")
+	}
 	results, rep, runErr := (&relay.Batch{Out: outs, Interval: o.interval, StopOnDaily: o.stopOnDaily}).RunJobs(ctx, jobs)
 	err = errors.Join(runErr, outs.Close())
 	maxUntracked := 0.0
@@ -209,6 +215,12 @@ func run(ctx context.Context, out io.Writer, o options) error {
 	}
 	fmt.Fprintf(out, "\nSent %d, recorded %d, not recorded %d, not sent %d. Most untracked time in one request: %.1f ms.\n",
 		rep.Sent, rep.Recorded, rep.Unrecorded, rep.NotSent, maxUntracked)
+	if late := lateSends(results, time.Second); len(late) > 0 {
+		fmt.Fprintf(out, "WARNING: %d request(s) were sent more than 1 s after their scheduled arrival (a paused process or a sleeping machine?):\n", len(late))
+		for _, r := range late {
+			fmt.Fprintf(out, "  %s (%s, %s): sent %.0f ms late; its latency includes the lag\n", r.RequestID, r.QuestionID, r.Setting, r.SendLagMS)
+		}
+	}
 	if rep.StoppedBy != "" {
 		fmt.Fprintf(out, "Stopped at a daily limit: %s\nRerun the same command with -resume once the budget is back.\n", rep.StoppedBy)
 	}
@@ -239,6 +251,17 @@ func printPlan(out io.Writer, cfg *relay.Config, o options, source string, setti
 	}
 	fmt.Fprintf(out, "Deadline %v per request; tool timeout %v x %d attempts; cache %s; stop at a daily 429: %v; outputs in %s\n",
 		cfg.Deadline(), cfg.ToolTimeout(), cfg.Retrieval.MaxAttempts, cfg.Cache.Mode, o.stopOnDaily, cfg.OutDir)
+}
+
+// lateSends lists the requests sent more than limit after their scheduled arrival.
+func lateSends(results []*relay.Result, limit time.Duration) []*relay.Result {
+	var late []*relay.Result
+	for _, r := range results {
+		if r != nil && r.SendLagMS > float64(limit.Milliseconds()) {
+			late = append(late, r)
+		}
+	}
+	return late
 }
 
 func triple(scenario, qid, setting string) string { return scenario + "\x00" + qid + "\x00" + setting }

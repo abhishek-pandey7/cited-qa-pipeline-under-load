@@ -28,16 +28,20 @@ BRACKETED_CITATION = re.compile(r"\[[^\[\]]*" + CHUNK_ID + r"[^\[\]]*\]")
 BARE_CITATION = re.compile(r"\b" + CHUNK_ID + r"\b")
 SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 SUPERSCRIPT_RUN = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+")
+SUBSCRIPTS = str.maketrans("₀₁₂₃₄₅₆₇₈₉₋₊", "0123456789-+")
+SUBSCRIPT_RUN = re.compile(r"[₀₁₂₃₄₅₆₇₈₉₋₊]+")
 
 
 def normalize(text: str) -> str:
     """Strip citation markers, then make number notation uniform:
     '·' and '×' become 'x'; '−', '–', '—' and '‑' become '-'; a run of
     superscript characters becomes '^' plus plain characters ('10⁻³' ->
-    '10^-3'). Lower-cased, since every pattern is case-insensitive."""
+    '10^-3'), and a run of subscript digits '_' plus plain digits ('N₀' ->
+    'n_0'). Lower-cased, since every pattern is case-insensitive."""
     text = BRACKETED_CITATION.sub(" ", text)
     text = BARE_CITATION.sub(" ", text)
     text = SUPERSCRIPT_RUN.sub(lambda m: "^" + m.group(0).translate(SUPERSCRIPTS), text)
+    text = SUBSCRIPT_RUN.sub(lambda m: "_" + m.group(0).translate(SUBSCRIPTS), text)
     text = text.replace("·", "x").replace("×", "x")
     for dash in "−–—‑":
         text = text.replace(dash, "-")
