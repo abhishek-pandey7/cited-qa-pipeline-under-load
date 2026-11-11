@@ -1,0 +1,336 @@
+package relay
+
+import (
+	"context"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAnswerPath(t *testing.T) {
+	h := newHarness(t, happy, nil)
+	r := h.ask(testQuestion)
+	if r.Status != StatusOK || r.Reply != goodDraft || r.Decision != "answer" || r.Rounds != 1 {
+		t.Fatalf("status %s decision %s rounds %d reply %q (error %s)", r.Status, r.Decision, r.Rounds, r.Reply, r.Error)
+	}
+	for _, s := range []string{StepUnderstand, StepDecide, StepDraft, StepVerify} {
+		if n := h.llm.count(s); n != 1 {
+			t.Errorf("%s called %d times", s, n)
+		}
+	}
+	if want := []Citation{{ID: "1706.03762v7#0025", PaperID: "1706.03762v7", Page: 7, PageEnd: 7}}; !slices.Equal(r.Citations, want) {
+		t.Errorf("citations %+v", r.Citations)
+	}
+	kinds := map[string]bool{}
+	for _, s := range r.Spans {
+		kinds[s.Kind] = true
+	}
+	for _, k := range []string{KindQueue, KindLimiter, KindModel, KindTool, KindLocal} {
+		if !kinds[k] {
+			t.Errorf("no %s span", k)
+		}
+	}
+	// Nothing is released before verify ends: the first token the person
+	// sees comes after the verify call, and the whole reply goes at once.
+	v := h.spans(r, KindModel, StepVerify)[0]
+	if r.FirstTokenMS < v.StartMS+v.DurMS || r.TotalMS-r.FirstTokenMS > 1 {
+		t.Errorf("first token %.3f ms, verify ends %.3f ms, total %.3f ms", r.FirstTokenMS, v.StartMS+v.DurMS, r.TotalMS)
+	}
+	d := h.spans(r, KindModel, StepDraft)[0]
+	if d.Attrs["content_deltas"] == nil || d.Attrs["first_content_ms"] == nil {
+		t.Errorf("the draft span lacks its streamed deltas: %v", d.Attrs)
+	}
+	if r.TokensIn <= 0 || r.TokensOut <= 0 || r.Calls != 4 || r.Retries != 0 {
+		t.Errorf("tokens %d/%d calls %d retries %d", r.TokensIn, r.TokensOut, r.Calls, r.Retries)
+	}
+	rows := readResults(t, h.dir)
+	if !slices.Equal(rows[0], ResultsHeader) || len(rows) != 2 {
+		t.Fatalf("results.csv: %v", rows)
+	}
+	row := rows[1]
+	if row[1] != "eval-test" || row[2] != "stand-in" || row[6] != "ok" || row[10] != "s512-ts-k5" || row[11] != "" || row[12] != "Q01" {
+		t.Errorf("results row %v", row)
+	}
+	if _, err := time.Parse("2006-01-02T15:04:05.000Z07:00", row[3]); err != nil {
+		t.Errorf("start_time %q: %v", row[3], err)
+	}
+}
+
+func TestRefusePathSkipsDraftAndVerify(t *testing.T) {
+	h := newHarness(t, with(happy, StepDecide, 0, fakeReply{Content: decideRefuse}), nil)
+	r := h.ask("What inference speed did the Transformer reach on one GPU?")
+	if r.Status != StatusOK || r.Reply != replyNotInPapers || r.Decision != "refuse" {
+		t.Fatalf("status %s decision %s reply %q", r.Status, r.Decision, r.Reply)
+	}
+	if h.llm.count(StepDraft)+h.llm.count(StepVerify) != 0 {
+		t.Fatal("a refused question was drafted or verified")
+	}
+}
+
+func TestNumberNotInPassageGetsOneRedraft(t *testing.T) {
+	bad := "The schedule uses warmup_steps = 4096 [1706.03762v7#0025]."
+	h := newHarness(t, with(happy, StepDraft, 1, fakeReply{Content: bad}), nil)
+	r := h.ask(testQuestion)
+	if r.Status != StatusOK || r.Reply != goodDraft || r.Rounds != 2 {
+		t.Fatalf("status %s rounds %d reply %q", r.Status, r.Rounds, r.Reply)
+	}
+	if h.llm.count(StepDraft) != 2 || h.llm.count(StepVerify) != 1 {
+		t.Fatalf("draft %d verify %d: the failed draft must not reach verify", h.llm.count(StepDraft), h.llm.count(StepVerify))
+	}
+	redraft := h.llm.lastUser(StepDraft)
+	if !strings.Contains(redraft, "4096") || !strings.Contains(redraft, "Previous draft") {
+		t.Fatalf("the redraft prompt doesn't carry the failed check:\n%s", redraft)
+	}
+	check := h.spans(r, KindLocal, "check")
+	if len(check) != 2 || check[0].Attrs["passed"] != false || check[1].Attrs["passed"] != true {
+		t.Fatalf("check spans %+v", check)
+	}
+}
+
+func TestLoopStopsAfterTwoRoundsWithARefusal(t *testing.T) {
+	unretrieved := "The schedule uses warmup_steps = 4000 [1706.03762v7#0999]."
+	h := newHarness(t, with(happy, StepDraft, 0, fakeReply{Content: unretrieved}), nil)
+	r := h.ask(testQuestion)
+	if r.Status != StatusOK || r.Reply != replyCannotVerify || r.Rounds != 2 {
+		t.Fatalf("status %s rounds %d reply %q", r.Status, r.Rounds, r.Reply)
+	}
+	if h.llm.count(StepDraft) != 2 || h.llm.count(StepVerify) != 0 {
+		t.Fatalf("draft %d verify %d", h.llm.count(StepDraft), h.llm.count(StepVerify))
+	}
+	if strings.Contains(r.Reply, "0999") {
+		t.Fatal("the rejected draft reached the person")
+	}
+}
+
+func TestVerifyFailureRedrafts(t *testing.T) {
+	h := newHarness(t, with(happy, StepVerify, 1, fakeReply{Content: `{"verdict": "fail", "problems": ["the draft names the wrong schedule"]}`}), nil)
+	r := h.ask(testQuestion)
+	if r.Status != StatusOK || r.Reply != goodDraft || r.Rounds != 2 || h.llm.count(StepVerify) != 2 {
+		t.Fatalf("status %s rounds %d verify calls %d", r.Status, r.Rounds, h.llm.count(StepVerify))
+	}
+	if !strings.Contains(h.llm.lastUser(StepDraft), "the draft names the wrong schedule") {
+		t.Fatal("verify's problem was not passed to the redraft")
+	}
+}
+
+func TestRateLimitWaitsRetryAfterThenRetries(t *testing.T) {
+	h := newHarness(t, with(happy, StepDecide, 1, fakeReply{Status: 429, Body: rpmBody, Header: map[string]string{"retry-after": "0.15"}}), nil)
+	r := h.ask(testQuestion)
+	if r.Status != StatusOK || r.Retries != 1 || h.llm.count(StepDecide) != 2 {
+		t.Fatalf("status %s retries %d decide calls %d (%s)", r.Status, r.Retries, h.llm.count(StepDecide), r.Error)
+	}
+	b := h.spans(r, KindBackoff, StepDecide)
+	if len(b) != 1 || b[0].DurMS < 140 || b[0].Attrs["after"] != classRateLimited {
+		t.Fatalf("backoff spans %+v", b)
+	}
+	// RPM is in no header; the limiter learned it from the 429 body.
+	if s := h.p.Limiter().Snapshot("openai/gpt-oss-120b"); s.RPM != 30 {
+		t.Fatalf("limiter RPM %d, want 30 from the 429 body", s.RPM)
+	}
+}
+
+func Test413IsFinalWhateverRetryAfterSays(t *testing.T) {
+	h := newHarness(t, with(happy, StepDraft, 0, fakeReply{Status: 413, Body: tooLargeBody, Header: map[string]string{"retry-after": "12"}}), nil)
+	start := time.Now()
+	r := h.ask(testQuestion)
+	if r.Status != StatusError || r.Retries != 0 || h.llm.count(StepDraft) != 1 {
+		t.Fatalf("status %s retries %d draft calls %d", r.Status, r.Retries, h.llm.count(StepDraft))
+	}
+	if len(h.spans(r, KindBackoff, "")) != 0 || time.Since(start) > 3*time.Second {
+		t.Fatal("waited after a 413")
+	}
+	if s := h.p.Limiter().Snapshot("openai/gpt-oss-120b"); s.BlockedFor > 0 {
+		t.Fatalf("a 413 blocked the model for %v", s.BlockedFor)
+	}
+	if !strings.Contains(r.Error, "too_large") || strings.Contains(r.Error, "org_01abc") {
+		t.Fatalf("error %q", r.Error)
+	}
+}
+
+func TestFirstTokenTimeoutIsRetried(t *testing.T) {
+	h := newHarness(t, with(happy, StepDecide, 1, fakeReply{Content: decideAnswer, FirstDelay: 600 * time.Millisecond}),
+		func(c *Config) { c.Timeouts.FirstTokenMS = 150 })
+	r := h.ask(testQuestion)
+	if r.Status != StatusOK || r.Retries != 1 || h.llm.count(StepDecide) != 2 {
+		t.Fatalf("status %s retries %d decide calls %d (%s)", r.Status, r.Retries, h.llm.count(StepDecide), r.Error)
+	}
+	m := h.spans(r, KindModel, StepDecide)
+	if m[0].Attrs["timed_out"] != "first_token" || m[0].DurMS > 400 {
+		t.Fatalf("first decide span %+v", m[0])
+	}
+}
+
+func TestStallTimeoutIsFinal(t *testing.T) {
+	h := newHarness(t, with(happy, StepDraft, 0, fakeReply{Content: goodDraft, StallAfter: 2, Stall: 800 * time.Millisecond}),
+		func(c *Config) { c.Timeouts.StallMS = 150 })
+	r := h.ask(testQuestion)
+	if r.Status != StatusTimeout || r.Reply != replyTimeout || h.llm.count(StepDraft) != 1 || r.Retries != 0 {
+		t.Fatalf("status %s draft calls %d retries %d reply %q", r.Status, h.llm.count(StepDraft), r.Retries, r.Reply)
+	}
+	if m := h.spans(r, KindModel, StepDraft); m[0].Attrs["timed_out"] != "stall" {
+		t.Fatalf("draft span %+v", m[0].Attrs)
+	}
+}
+
+func TestDailyLimitFailsFastAfterwards(t *testing.T) {
+	h := newHarness(t, with(happy, StepVerify, 0, fakeReply{Status: 429, Body: dailyTPDBody, Header: map[string]string{"retry-after": "600"}}), nil)
+	r := h.ask(testQuestion)
+	if r.Status != StatusRateLimited || !strings.Contains(r.Reply, "today's model budget") || r.Retries != 0 {
+		t.Fatalf("status %s retries %d reply %q", r.Status, r.Retries, r.Reply)
+	}
+	before := h.llm.count("")
+	r2 := h.ask(testQuestion)
+	if r2.Status != StatusRateLimited || h.llm.count("") != before || r2.TotalMS > 100 {
+		t.Fatalf("second request: status %s, %d calls made, %.1f ms; it should fail fast with no calls",
+			r2.Status, h.llm.count("")-before, r2.TotalMS)
+	}
+}
+
+func TestQueueWaitCountsAgainstTheDeadline(t *testing.T) {
+	h := newHarness(t, happy, func(c *Config) { c.MaxConcurrent, c.DeadlineMS = 1, 200 })
+	h.p.sem <- struct{}{} // a request already holds the only worker slot
+	r := h.ask(testQuestion)
+	<-h.p.sem
+	q := h.spans(r, KindQueue, "")
+	if r.Status != StatusTimeout || len(q) != 1 || q[0].Attrs["gave_up"] != true || q[0].DurMS < 190 || h.llm.count("") != 0 {
+		t.Fatalf("status %s queue %+v calls %d", r.Status, q, h.llm.count(""))
+	}
+}
+
+func TestLimiterPacesFromHeaders(t *testing.T) {
+	h := newHarness(t, happy, nil)
+	// 60,000 tokens a minute is 1,000 a second, and every response says none are left.
+	h.llm.headers = map[string]string{"x-ratelimit-limit-tokens": "60000", "x-ratelimit-remaining-tokens": "0"}
+	r := h.ask(testQuestion)
+	if r.Status != StatusOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	// decide is 120b's first call, so nothing is known yet; draft is its
+	// second, after a response said the budget was empty.
+	if first := h.spans(r, KindLimiter, StepDecide)[0]; first.DurMS > 5 {
+		t.Fatalf("120b's first call was paced before any header arrived: %+v", first)
+	}
+	l := h.spans(r, KindLimiter, StepDraft)
+	if len(l) != 1 || l[0].Attrs["reason"] != "tpm" || l[0].DurMS < 100 {
+		t.Fatalf("draft limiter span %+v", l)
+	}
+}
+
+func TestLimiterRefusesAWaitPastTheDeadline(t *testing.T) {
+	h := newHarness(t, happy, func(c *Config) { c.DeadlineMS = 2000 })
+	h.llm.headers = map[string]string{"x-ratelimit-limit-tokens": "600", "x-ratelimit-remaining-tokens": "0"} // 10 tokens a second
+	r := h.ask(testQuestion)
+	if r.Status != StatusRateLimited || !strings.Contains(r.Reply, "usage limit") || r.TotalMS > 1500 {
+		t.Fatalf("status %s after %.0f ms: %q", r.Status, r.TotalMS, r.Reply)
+	}
+}
+
+func TestCacheMeansARerunSpendsNothing(t *testing.T) {
+	h := newHarness(t, happy, func(c *Config) { c.Cache.Mode = "readwrite" })
+	r1 := h.ask(testQuestion)
+	calls := h.llm.count("")
+	r2 := h.ask(testQuestion)
+	if r1.Status != StatusOK || r2.Status != StatusOK || r2.Reply != r1.Reply {
+		t.Fatalf("statuses %s/%s", r1.Status, r2.Status)
+	}
+	if h.llm.count("") != calls || r2.CacheHits != 4 || r2.Calls != 0 {
+		t.Fatalf("rerun made %d calls, %d cache hits", h.llm.count("")-calls, r2.CacheHits)
+	}
+	if r2.TokensIn != r1.TokensIn || r2.TokensOut != r1.TokensOut {
+		t.Fatalf("cached tokens %d/%d, first run %d/%d", r2.TokensIn, r2.TokensOut, r1.TokensIn, r1.TokensOut)
+	}
+	if _, err := os.Stat(filepath.Join(h.cfg.Cache.Dir, "stand-in")); err != nil {
+		t.Fatalf("stand-in responses are not kept apart from real ones: %v", err)
+	}
+}
+
+func TestErrorsAreNotCached(t *testing.T) {
+	h := newHarness(t, with(happy, StepDraft, 1, fakeReply{Status: 413, Body: tooLargeBody}), func(c *Config) { c.Cache.Mode = "readwrite" })
+	if r := h.ask(testQuestion); r.Status != StatusError {
+		t.Fatalf("status %s", r.Status)
+	}
+	if r := h.ask(testQuestion); r.Status != StatusOK || h.llm.count(StepDraft) != 2 {
+		t.Fatalf("second run: status %s, draft calls %d; the 413 must not be served from the cache", r.Status, h.llm.count(StepDraft))
+	}
+}
+
+func TestToolTimeoutIsRetriedOnce(t *testing.T) {
+	h := newHarness(t, happy, func(c *Config) { c.Retrieval.TimeoutMS = 100 })
+	h.retr.delay = 400 * time.Millisecond
+	r := h.ask(testQuestion)
+	tools := h.spans(r, KindTool, "retrieve")
+	if r.Status != StatusTimeout || r.Reply != replyToolDown || r.Retries != 1 || len(tools) != 2 {
+		t.Fatalf("status %s retries %d tool spans %d reply %q", r.Status, r.Retries, len(tools), r.Reply)
+	}
+	for _, s := range tools {
+		if s.DurMS > 300 {
+			t.Fatalf("a tool run outlived its timeout: %.0f ms", s.DurMS)
+		}
+	}
+	if h.llm.count(StepDecide) != 0 {
+		t.Fatal("decided without passages")
+	}
+}
+
+func TestUnderstandFailureIsNotFatal(t *testing.T) {
+	h := newHarness(t, with(happy, StepUnderstand, 0, fakeReply{Status: 500, Body: `{"error":{"message":"internal"}}`}),
+		func(c *Config) { c.MaxAttempts = 1 })
+	r := h.ask(testQuestion)
+	if r.Status != StatusOK || r.Reply != goodDraft || len(r.Notes) == 0 {
+		t.Fatalf("status %s notes %v", r.Status, r.Notes)
+	}
+}
+
+// TestSpansAddUpToTotal runs a mixed open-loop batch with queueing, retries,
+// a timeout and a refusal; the harness then checks that every request's
+// spans add up to its total_ms within 5 ms.
+func TestSpansAddUpToTotal(t *testing.T) {
+	reply := func(c fakeCall) fakeReply {
+		switch {
+		case strings.Contains(c.User, "RETRY") && c.Step == StepDecide && c.StepN <= 2:
+			return fakeReply{Status: 429, Body: rpmBody, Header: map[string]string{"retry-after": "0.05"}}
+		case strings.Contains(c.User, "REFUSE") && c.Step == StepDecide:
+			return fakeReply{Content: decideRefuse}
+		case strings.Contains(c.User, "STALL") && c.Step == StepDraft:
+			return fakeReply{Content: goodDraft, StallAfter: 1, Stall: 500 * time.Millisecond}
+		}
+		r := happy(c)
+		r.FirstDelay = 20 * time.Millisecond
+		return r
+	}
+	h := newHarness(t, reply, func(c *Config) { c.MaxConcurrent, c.Timeouts.StallMS = 2, 150 })
+	h.retr.delay = 30 * time.Millisecond
+	qs := []Question{{"Q01", testQuestion}, {"Q02", testQuestion + " RETRY"}, {"Q03", "REFUSE this"}, {"Q04", testQuestion + " STALL"},
+		{"Q05", testQuestion}, {"Q06", testQuestion}}
+	results, err := (&Batch{Pipeline: h.p, Out: h.out, Scenario: "eval-mixed", Interval: 10 * time.Millisecond}).Run(context.Background(), qs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]string{}
+	for _, r := range results {
+		statuses[r.QuestionID] = r.Status
+		sum := 0.0
+		for _, s := range r.Spans {
+			sum += s.DurMS
+		}
+		if math.Abs(sum-r.TotalMS) > 5 {
+			t.Errorf("%s: spans %.3f ms, total %.3f ms", r.RequestID, sum, r.TotalMS)
+		}
+	}
+	if statuses["Q02"] != StatusOK || statuses["Q03"] != StatusOK || statuses["Q04"] != StatusTimeout {
+		t.Fatalf("statuses %v", statuses)
+	}
+	queued := false
+	for _, r := range results {
+		if q := h.spans(r, KindQueue, ""); q[0].DurMS > 5 {
+			queued = true
+		}
+	}
+	if !queued {
+		t.Fatal("with 2 workers and 6 arrivals 10 ms apart, someone should have queued")
+	}
+}

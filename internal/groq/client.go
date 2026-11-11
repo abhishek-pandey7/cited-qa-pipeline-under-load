@@ -15,6 +15,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -44,6 +45,17 @@ type Request struct {
 	MaxCompletionTokens int    // 0: not sent
 	ReasoningEffort     string // "": not sent, so the model's default applies
 	IncludeUsage        bool   // send stream_options.include_usage
+
+	// Timeouts enforced while streaming; zero disables each. FirstToken runs
+	// from send until the first reasoning or content delta, Stall between
+	// chunks after that, Total from send to the end of the stream. A timeout
+	// cancels the call and is named in Record.TimedOut. Never sent.
+	FirstTokenTimeout time.Duration
+	StallTimeout      time.Duration
+	TotalTimeout      time.Duration
+	// KeepDeltas stores every reasoning and content delta with its time in
+	// Record.Deltas, so a streamed reply can be replayed later. Never sent.
+	KeepDeltas bool
 
 	// Copied into the Record for bookkeeping. Never sent.
 	Test   string
@@ -104,6 +116,18 @@ type Record struct {
 	TransportError string          `json:"transport_error"`
 	LimitKind      string          `json:"limit_kind"` // RPM, RPD, TPM, TPD... read from the error message
 	DailyLimit     bool            `json:"daily_limit"`
+
+	// TimedOut names the timeout that ended the call: first_token, stall,
+	// total, or deadline (the caller's context). Empty if none fired.
+	TimedOut string  `json:"timed_out,omitempty"`
+	Deltas   []Delta `json:"deltas,omitempty"` // only with Request.KeepDeltas
+}
+
+// Delta is one streamed piece of reasoning or content, MS after send.
+type Delta struct {
+	MS        float64 `json:"ms"`
+	Reasoning string  `json:"r,omitempty"`
+	Content   string  `json:"c,omitempty"`
 }
 
 // Usage is the part of the usage object this package reads. The raw object
@@ -237,7 +261,10 @@ func (c *Client) Stream(ctx context.Context, req Request) *Record {
 	}
 
 	tt := &traceTimes{}
-	hreq, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, tt.trace()),
+	send = time.Now()
+	wctx, wd := newWatchdog(ctx, req)
+	defer wd.release()
+	hreq, err := http.NewRequestWithContext(httptrace.WithClientTrace(wctx, tt.trace()),
 		http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
 		rec.TransportError = "build request: " + c.scrub(err.Error())
@@ -248,12 +275,12 @@ func (c *Client) Stream(ctx context.Context, req Request) *Record {
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "text/event-stream")
 
-	send = time.Now()
 	rec.SendTime = send.UTC()
 	resp, err := c.HTTP.Do(hreq)
 	tt.copyTo(rec)
 	if err != nil {
 		rec.TransportError = c.scrub(err.Error())
+		wd.result(rec, ctx, wctx)
 		c.finish(rec, send)
 		return rec
 	}
@@ -271,10 +298,104 @@ func (c *Client) Stream(ctx context.Context, req Request) *Record {
 		}
 		rec.LimitKind = LimitKind(rec.ErrorBody)
 	} else {
-		c.readStream(resp.Body, rec, send)
+		c.readStream(resp.Body, rec, send, wd, req.KeepDeltas)
 	}
+	wd.result(rec, ctx, wctx)
 	c.finish(rec, send)
 	return rec
+}
+
+var (
+	errFirstToken = errors.New("first-token timeout")
+	errStall      = errors.New("stall timeout")
+	errTotal      = errors.New("total timeout")
+)
+
+// watchdog cancels a call when one of its timeouts fires. The first-token
+// timer runs from send; the stall timer starts at the first token and is
+// re-armed by every chunk after it.
+type watchdog struct {
+	mu      sync.Mutex
+	cancel  context.CancelCauseFunc
+	first   *time.Timer
+	stall   *time.Timer
+	total   *time.Timer
+	stallD  time.Duration
+	started bool
+	stopped bool
+}
+
+func newWatchdog(ctx context.Context, req Request) (context.Context, *watchdog) {
+	wctx, cancel := context.WithCancelCause(ctx)
+	w := &watchdog{cancel: cancel, stallD: req.StallTimeout}
+	if req.TotalTimeout > 0 {
+		w.total = time.AfterFunc(req.TotalTimeout, func() { cancel(errTotal) })
+	}
+	if req.FirstTokenTimeout > 0 {
+		w.first = time.AfterFunc(req.FirstTokenTimeout, func() { cancel(errFirstToken) })
+	}
+	return wctx, w
+}
+
+// chunk is called for every SSE data line. token says whether it carried
+// reasoning or content; before the first token only the first-token timer runs.
+func (w *watchdog) chunk(token bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
+		return
+	}
+	if !w.started {
+		if !token {
+			return
+		}
+		w.started = true
+		if w.first != nil {
+			w.first.Stop()
+		}
+		if w.stallD > 0 {
+			w.stall = time.AfterFunc(w.stallD, func() { w.cancel(errStall) })
+		}
+		return
+	}
+	if w.stall != nil {
+		w.stall.Reset(w.stallD)
+	}
+}
+
+func (w *watchdog) stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.stopped = true
+	for _, t := range []*time.Timer{w.first, w.stall, w.total} {
+		if t != nil {
+			t.Stop()
+		}
+	}
+}
+
+// result stops the timers and, if the call failed, names the timeout that
+// caused it. A timer that fires after a clean finish is ignored.
+func (w *watchdog) result(rec *Record, parent, wctx context.Context) {
+	w.stop()
+	if rec.TransportError == "" {
+		return
+	}
+	switch cause := context.Cause(wctx); {
+	case errors.Is(cause, errFirstToken):
+		rec.TimedOut = "first_token"
+	case errors.Is(cause, errStall):
+		rec.TimedOut = "stall"
+	case errors.Is(cause, errTotal):
+		rec.TimedOut = "total"
+	case errors.Is(parent.Err(), context.DeadlineExceeded):
+		rec.TimedOut = "deadline"
+	}
+}
+
+func (w *watchdog) release() {
+	w.stop()
+	w.cancel(context.Canceled)
 }
 
 type streamChunk struct {
@@ -291,7 +412,7 @@ type streamChunk struct {
 	Error json.RawMessage `json:"error"`
 }
 
-func (c *Client) readStream(body io.Reader, rec *Record, send time.Time) {
+func (c *Client) readStream(body io.Reader, rec *Record, send time.Time, wd *watchdog, keepDeltas bool) {
 	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	var content, reasoning, kinds strings.Builder
@@ -312,9 +433,11 @@ func (c *Client) readStream(body io.Reader, rec *Record, send time.Time) {
 		if err := json.Unmarshal([]byte(data), &ch); err != nil {
 			rec.ChunkMS = append(rec.ChunkMS, t)
 			kinds.WriteByte('?')
+			wd.chunk(false)
 			continue
 		}
 		var hasR, hasC bool
+		var dr, dc strings.Builder
 		for _, choice := range ch.Choices {
 			r := choice.Delta.Reasoning
 			if r == "" {
@@ -322,15 +445,21 @@ func (c *Client) readStream(body io.Reader, rec *Record, send time.Time) {
 			}
 			if r != "" {
 				reasoning.WriteString(r)
+				dr.WriteString(r)
 				hasR = true
 			}
 			if choice.Delta.Content != "" {
 				content.WriteString(choice.Delta.Content)
+				dc.WriteString(choice.Delta.Content)
 				hasC = true
 			}
 			if choice.FinishReason != nil && *choice.FinishReason != "" {
 				rec.FinishReason = *choice.FinishReason
 			}
+		}
+		wd.chunk(hasR || hasC)
+		if keepDeltas && (hasR || hasC) {
+			rec.Deltas = append(rec.Deltas, Delta{MS: t, Reasoning: dr.String(), Content: dc.String()})
 		}
 		xgUsage := present(ch.XGroq) && bytes.Contains(ch.XGroq, []byte(`"usage"`))
 		kind := byte('o')

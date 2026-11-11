@@ -25,3 +25,6 @@ data/index/
 Thumbs.db
 .vscode/
 .idea/
+
+# Model responses cached by the pipeline (data/cache/real, data/cache/stand-in)
+data/cache/

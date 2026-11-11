@@ -140,6 +140,110 @@ func TestPerMinute429IsNotDaily(t *testing.T) {
 	}
 }
 
+// pacedServer streams one role chunk, then each delta after its delay.
+func pacedServer(t *testing.T, steps ...struct {
+	wait  time.Duration
+	chunk string
+}) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		fl := w.(http.Flusher)
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n")
+		fl.Flush()
+		for _, s := range steps {
+			select {
+			case <-time.After(s.wait):
+			case <-r.Context().Done():
+				return
+			}
+			fmt.Fprintf(w, "data: %s\n\n", s.chunk)
+			fl.Flush()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+type step = struct {
+	wait  time.Duration
+	chunk string
+}
+
+func content(s string) string { return `{"choices":[{"delta":{"content":"` + s + `"}}]}` }
+
+func TestTimeouts(t *testing.T) {
+	ms := time.Millisecond
+	done := `{"choices":[{"delta":{},"finish_reason":"stop"}]}`
+	cases := []struct {
+		name      string
+		steps     []step
+		req       Request
+		parentTO  time.Duration
+		timedOut  string
+		content   string
+		transport bool
+	}{
+		{"first token late", []step{{300 * ms, content("late")}, {0, done}},
+			Request{FirstTokenTimeout: 80 * ms}, 0, "first_token", "", true},
+		// The role-only chunk arrives at once but is not a token, so it doesn't stop the timer.
+		{"stall after the first token", []step{{0, content("a")}, {300 * ms, content("b")}, {0, done}},
+			Request{FirstTokenTimeout: time.Second, StallTimeout: 80 * ms}, 0, "stall", "a", true},
+		{"total while tokens keep coming", []step{{0, content("1")}, {40 * ms, content("2")}, {40 * ms, content("3")}, {40 * ms, content("4")}, {40 * ms, content("5")}, {0, done}},
+			Request{FirstTokenTimeout: time.Second, StallTimeout: time.Second, TotalTimeout: 100 * ms}, 0, "total", "", true},
+		{"caller's deadline", []step{{300 * ms, content("x")}, {0, done}},
+			Request{FirstTokenTimeout: time.Second}, 80 * ms, "deadline", "", true},
+		{"all within limits", []step{{10 * ms, content("o")}, {10 * ms, content("k")}, {0, done}},
+			Request{FirstTokenTimeout: time.Second, StallTimeout: 500 * ms, TotalTimeout: 2 * time.Second}, 0, "", "ok", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := pacedServer(t, tc.steps...)
+			ctx := context.Background()
+			if tc.parentTO > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.parentTO)
+				defer cancel()
+			}
+			req := tc.req
+			req.Model, req.Messages = "m", []Message{{Role: "user", Content: "hi"}}
+			start := time.Now()
+			rec := NewClient(srv.URL, testKey).Stream(ctx, req)
+			if rec.TimedOut != tc.timedOut || (rec.TransportError != "") != tc.transport {
+				t.Fatalf("timed out %q (want %q), transport error %q", rec.TimedOut, tc.timedOut, rec.TransportError)
+			}
+			if tc.content != "" && !strings.HasPrefix(rec.Content, tc.content) {
+				t.Fatalf("content %q, want prefix %q", rec.Content, tc.content)
+			}
+			if el := time.Since(start); tc.timedOut != "" && el > 250*ms {
+				t.Fatalf("a %s timeout took %v to stop the call", tc.timedOut, el)
+			}
+		})
+	}
+}
+
+func TestKeepDeltas(t *testing.T) {
+	srv := pacedServer(t,
+		step{5 * time.Millisecond, `{"choices":[{"delta":{"reasoning":"think"}}]}`},
+		step{5 * time.Millisecond, content("Hel")},
+		step{5 * time.Millisecond, content("lo")},
+		step{0, `{"choices":[{"delta":{},"finish_reason":"stop"}]}`})
+	rec := NewClient(srv.URL, testKey).Stream(context.Background(),
+		Request{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}, KeepDeltas: true})
+	if len(rec.Deltas) != 3 || rec.Deltas[0].Reasoning != "think" || rec.Deltas[1].Content != "Hel" || rec.Deltas[2].Content != "lo" {
+		t.Fatalf("deltas %+v", rec.Deltas)
+	}
+	if !(rec.Deltas[0].MS <= rec.Deltas[1].MS && rec.Deltas[1].MS <= rec.Deltas[2].MS) {
+		t.Fatalf("delta times out of order: %+v", rec.Deltas)
+	}
+	plain := NewClient(srv.URL, testKey).Stream(context.Background(),
+		Request{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}})
+	if plain.Deltas != nil {
+		t.Fatal("deltas kept without KeepDeltas")
+	}
+}
+
 func TestHeaderDuration(t *testing.T) {
 	for in, want := range map[string]time.Duration{
 		"2m59.56s": 2*time.Minute + 59560*time.Millisecond,

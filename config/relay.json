@@ -1,0 +1,42 @@
+{
+  "base_url": "https://api.groq.com/openai/v1",
+  "key_env": "GROQ_API_KEY",
+  "models": {
+    "understand": "openai/gpt-oss-20b",
+    "decide": "openai/gpt-oss-120b",
+    "draft": "openai/gpt-oss-120b",
+    "verify": "openai/gpt-oss-20b"
+  },
+  "retrieval_setting": "s512-ts-k5",
+  "retrieval": {
+    "command": ["python", "-I", "retrieval/bm25.py"],
+    "index_root": "data/index",
+    "timeout_ms": 1500,
+    "max_attempts": 2
+  },
+  "deadline_ms": 30000,
+  "timeouts": {
+    "first_token_ms": 4000,
+    "stall_ms": 1500,
+    "decode_tokens_per_s": 198
+  },
+  "steps": {
+    "understand": {"max_completion_tokens": 512, "reasoning_effort": "low"},
+    "decide": {"max_completion_tokens": 1024, "reasoning_effort": "low"},
+    "draft": {"max_completion_tokens": 1024, "reasoning_effort": "low"},
+    "verify": {"max_completion_tokens": 512, "reasoning_effort": "low"}
+  },
+  "max_concurrent": 4,
+  "max_attempts": 3,
+  "check_rounds": 2,
+  "verify_context": "cited",
+  "on_verify_unavailable": "refuse",
+  "cache": {"mode": "readwrite", "dir": "data/cache"},
+  "out_dir": "data/runs",
+  "notes": {
+    "timeouts": "From data/probe/probe.jsonl: go run ./cmd/relay -derive-timeouts data/probe/probe.jsonl. A test fails if these drift from what the probe supports.",
+    "retrieval.timeout_ms": "3 x the slowest of 18 timed tool runs (449 ms; 206-449 ms over s256/s512/s1024, Python start included), rounded up to 500 ms. Retried once: a retry costs ~0.3 s and no tokens.",
+    "deadline_ms": "A choice, not a measurement: about 6 x the unloaded pipeline (4 model calls at ~0.4-1.3 s each plus a ~0.3 s tool run). The limiter refuses at once when a wait would pass it.",
+    "cache.mode": "readwrite for eval reruns; use write for latency runs, where a hit would fake the timing."
+  }
+}
