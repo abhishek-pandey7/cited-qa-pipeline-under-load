@@ -1,0 +1,27 @@
+{
+ "test": "t45",
+ "label": "rpm-batch2",
+ "call_no": 79,
+ "model": "openai/gpt-oss-20b",
+ "status": 429,
+ "error_body": "{\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_[redacted]` service tier `on_demand` on requests per minute (RPM): Limit 30, Used 30, Requested 1. Please try again in 2s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing\",\"type\":\"requests\",\"code\":\"rate_limit_exceeded\"}}\n",
+ "limit_kind": "RPM",
+ "daily_limit": false,
+ "headers": {
+  "Content-Type": [
+   "application/json"
+  ],
+  "Retry-After": [
+   "2"
+  ],
+  "X-Ratelimit-Limit-Requests": [
+   "1000"
+  ],
+  "X-Ratelimit-Remaining-Requests": [
+   "947"
+  ],
+  "X-Ratelimit-Reset-Requests": [
+   "1h16m19.2s"
+  ]
+ }
+}

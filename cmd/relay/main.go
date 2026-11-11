@@ -215,6 +215,15 @@ func run(ctx context.Context, out io.Writer, o options) error {
 	}
 	fmt.Fprintf(out, "\nSent %d, recorded %d, not recorded %d, not sent %d. Most untracked time in one request: %.1f ms.\n",
 		rep.Sent, rep.Recorded, rep.Unrecorded, rep.NotSent, maxUntracked)
+	hits, misses := 0, 0
+	for _, r := range results {
+		if r != nil {
+			hits, misses = hits+r.ReplayHits, misses+r.ReplayMisses
+		}
+	}
+	if hits+misses > 0 {
+		fmt.Fprintf(out, "Stand-in replay: %d hit(s), %d miss(es) (a miss gets a minimal reply; decide refuses).\n", hits, misses)
+	}
 	if late := lateSends(results, time.Second); len(late) > 0 {
 		fmt.Fprintf(out, "WARNING: %d request(s) were sent more than 1 s after their scheduled arrival (a paused process or a sleeping machine?):\n", len(late))
 		for _, r := range late {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"the-relay/internal/groq"
 )
@@ -79,7 +80,14 @@ func (c *Cache) Get(key string) (*groq.Record, bool) {
 // truncated replies are never stored.
 func Cacheable(rec *groq.Record) bool {
 	return rec.Status == 200 && rec.TransportError == "" && rec.TimedOut == "" &&
-		len(rec.StreamError) == 0 && rec.FinishReason == "stop"
+		!hasStreamError(rec) && rec.FinishReason == "stop"
+}
+
+// hasStreamError: a record read back from disk carries "stream_error": null,
+// which is no error.
+func hasStreamError(rec *groq.Record) bool {
+	s := strings.TrimSpace(string(rec.StreamError))
+	return s != "" && s != "null"
 }
 
 // Put stores rec if it is cacheable. The file is written then renamed, so a

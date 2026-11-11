@@ -66,6 +66,8 @@ type Result struct {
 	Unverified          bool
 	DailyLimited        bool    // ended by a daily limit; a run that stops at the daily budget doesn't record it
 	SendLagMS           float64 // actual send minus scheduled arrival: the load generator running late
+	ReplayHits          int     // stand-in responses that replayed a recorded reply (x-standin-replay: hit)
+	ReplayMisses        int     // stand-in responses with no recording (x-standin-replay: miss)
 	UntrackedMS         float64 // time between recorded spans, itself recorded as untracked spans
 	Notes               []string
 	Error               string
@@ -403,6 +405,13 @@ const (
 	classTruncated   = "truncated"
 )
 
+// Classify names how a model call failed ("" for success), the way the
+// pipeline decides what to do next. Exported for the stand-in's tests.
+func Classify(rec *groq.Record) string { return classify(rec) }
+
+// Retryable reports whether the pipeline resends a call that failed this way.
+func Retryable(class string) bool { return retryable(class) }
+
 func retryable(class string) bool {
 	switch class {
 	case classRateLimited, classFirstToken, classServer, classTransport:
@@ -498,6 +507,12 @@ func (rs *run) call(ctx context.Context, step string, round int, msgs []groq.Mes
 		rec := p.client.Stream(ctx, req)
 		p.lim.Observe(g, rec)
 		rs.res.Calls++
+		switch rec.Headers.Get("x-standin-replay") {
+		case "hit":
+			rs.res.ReplayHits++
+		case "miss":
+			rs.res.ReplayMisses++
+		}
 		rs.count(rec)
 		class := classify(rec)
 		sp.end(modelAttrs(rec, req, class))
@@ -600,7 +615,7 @@ func modelAttrs(rec *groq.Record, req groq.Request, class string) map[string]any
 	}
 	h := map[string]string{}
 	for _, k := range []string{"retry-after", "x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens", "x-ratelimit-reset-tokens",
-		"x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests"} {
+		"x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests", "x-standin-replay"} {
 		if v := rec.Headers.Get(k); v != "" {
 			h[k] = v
 		}

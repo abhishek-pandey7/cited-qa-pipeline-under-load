@@ -138,7 +138,8 @@ func deref(u *usage) usage {
 
 // use24h sums real calls and tokens per model since since: probe records
 // from a .jsonl file, and model spans from every traces.jsonl under a
-// directory. Cache hits spent nothing and are skipped.
+// directory. Only requests whose source is "real" count: stand-in runs and
+// cache hits spent nothing.
 func use24h(paths []string, since time.Time) (map[string]*usage, error) {
 	got := map[string]*usage{}
 	add := func(model string, tokens int) {
@@ -204,6 +205,10 @@ func traceUse(path string, since time.Time, add func(string, int)) error {
 			if s.Kind == relay.KindModel {
 				pending[s.RequestID] = append(pending[s.RequestID], s)
 			}
+			continue
+		}
+		if src, ok := s.Attrs["source"]; ok && src != "real" {
+			delete(pending, s.RequestID)
 			continue
 		}
 		arrival, err := time.Parse(time.RFC3339Nano, fmt.Sprint(s.Attrs["arrival"]))

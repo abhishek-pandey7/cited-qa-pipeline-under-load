@@ -82,8 +82,8 @@ func (o *Outputs) Write(r *Result) error {
 		"first_token_ms": r.FirstTokenMS, "draft_first_token_ms": r.DraftFirstTokenMS, "total_ms": r.TotalMS, "retries": r.Retries,
 		"tokens_in": r.TokensIn, "tokens_out": r.TokensOut, "calls": r.Calls, "cache_hits": r.CacheHits,
 		"decision": r.Decision, "rounds": r.Rounds, "parts_dropped": r.PartsDropped, "untracked_ms": r.UntrackedMS,
-		"send_lag_ms": r.SendLagMS,
-		"error":       r.Error,
+		"send_lag_ms": r.SendLagMS, "replay_hits": r.ReplayHits, "replay_misses": r.ReplayMisses,
+		"error": r.Error,
 	}}
 	if err := enc.Encode(summary); err != nil {
 		return err

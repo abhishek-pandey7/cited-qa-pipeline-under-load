@@ -171,7 +171,17 @@ func (st *store) saveLocked() error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, st.path)
+	// On Windows the rename fails with "Access is denied" while another
+	// process (a virus scanner, the indexer) has the old file open for a
+	// moment; one stand-in run stopped that way. Retry briefly. A save that
+	// still fails stops the run, so the call cap stays safe.
+	for i := 0; ; i++ {
+		err := os.Rename(tmp, st.path)
+		if err == nil || i == 9 {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond << min(i, 4))
+	}
 }
 
 // jsonlWriter appends one JSON object per line and syncs after each.

@@ -1,0 +1,142 @@
+Plan (most calls each test can make): t1 40 = 40. Cap 60: 0 used, 60 remain.
+Token stop: before 150000 tokens in 24 h on either model (ledger so far: gpt-oss-120b 0, gpt-oss-20b 0).
+
+--- t1: latency spread
+#1   t1   700.low          gpt-oss-120b  HTTP 200  first content 309ms    total    376ms  tokens 866
+#2   t1   700.low          gpt-oss-20b   HTTP 200  first content 324ms    total    347ms  tokens 831
+#3   t1   700.medium       gpt-oss-120b  HTTP 200  first content 1675ms   total   1781ms  tokens 977
+#4   t1   700.medium       gpt-oss-20b   HTTP 200  first content 700ms    total    716ms  tokens 968
+#5   t1   3000.low         gpt-oss-120b  HTTP 200  first content 573ms    total    633ms  tokens 2725
+#6   t1   3000.low         gpt-oss-20b   HTTP 200  first content 588ms    total    615ms  tokens 2719
+     waiting 12s for gpt-oss-120b's per-minute token budget
+#7   t1   3000.medium      gpt-oss-120b  HTTP 200  first content 955ms    total   1146ms  tokens 3030
+#8   t1   3000.medium      gpt-oss-20b   HTTP 200  first content 713ms    total    853ms  tokens 2862
+     waiting 30s for gpt-oss-120b's per-minute token budget
+#9   t1   4000.low         gpt-oss-120b  HTTP 200  first content 816ms    total   1035ms  tokens 3679
+#10  t1   4000.low         gpt-oss-20b   HTTP 200  first content 652ms    total    749ms  tokens 3649
+     waiting 25s for gpt-oss-120b's per-minute token budget
+#11  t1   4000.medium      gpt-oss-120b  HTTP 200  first content 1361ms   total   1599ms  tokens 3813
+#12  t1   4000.medium      gpt-oss-20b   HTTP 200  first content 783ms    total    820ms  tokens 3609
+#13  t1   700.low          gpt-oss-120b  HTTP 200  first content 488ms    total    555ms  tokens 858
+#14  t1   700.low          gpt-oss-20b   HTTP 200  first content 461ms    total    592ms  tokens 968
+     waiting 4s for gpt-oss-120b's per-minute token budget
+#15  t1   700.medium       gpt-oss-120b  HTTP 200  first content 696ms    total    869ms  tokens 1146
+#16  t1   700.medium       gpt-oss-20b   HTTP 200  first content 622ms    total    650ms  tokens 940
+     waiting 26s for gpt-oss-120b's per-minute token budget
+#17  t1   3000.low         gpt-oss-120b  HTTP 200  first content 1328ms   total   1730ms  tokens 2880
+#18  t1   3000.low         gpt-oss-20b   HTTP 200  first content 616ms    total    658ms  tokens 2759
+     waiting 20s for gpt-oss-120b's per-minute token budget
+#19  t1   3000.medium      gpt-oss-120b  HTTP 200  first content 1167ms   total   1375ms  tokens 3034
+#20  t1   3000.medium      gpt-oss-20b   HTTP 200  first content 739ms    total    796ms  tokens 2955
+     waiting 29s for gpt-oss-120b's per-minute token budget
+#21  t1   4000.low         gpt-oss-120b  HTTP 200  first content 602ms    total    665ms  tokens 3598
+#22  t1   4000.low         gpt-oss-20b   HTTP 200  first content 1157ms   total   1262ms  tokens 3596
+     waiting 24s for gpt-oss-120b's per-minute token budget
+#23  t1   4000.medium      gpt-oss-120b  HTTP 200  first content 1120ms   total   1260ms  tokens 3727
+#24  t1   4000.medium      gpt-oss-20b   HTTP 200  first content 1687ms   total   1741ms  tokens 3756
+#25  t1   700.low          gpt-oss-120b  HTTP 200  first content 739ms    total    868ms  tokens 924
+#26  t1   700.low          gpt-oss-20b   HTTP 200  first content 390ms    total    642ms  tokens 1102
+     waiting 3s for gpt-oss-120b's per-minute token budget
+#27  t1   700.medium       gpt-oss-120b  HTTP 200  first content 407ms    total    540ms  tokens 986
+#28  t1   700.medium       gpt-oss-20b   HTTP 200  first content 399ms    total    448ms  tokens 987
+     waiting 25s for gpt-oss-120b's per-minute token budget
+#29  t1   3000.low         gpt-oss-120b  HTTP 200  first content 486ms    total    523ms  tokens 2712
+#30  t1   3000.low         gpt-oss-20b   HTTP 200  first content 630ms    total    649ms  tokens 2747
+     waiting 19s for gpt-oss-120b's per-minute token budget
+#31  t1   3000.medium      gpt-oss-120b  HTTP 200  first content 1102ms   total   1315ms  tokens 3259
+#32  t1   3000.medium      gpt-oss-20b   HTTP 200  first content 852ms    total    911ms  tokens 2917
+     waiting 31s for gpt-oss-120b's per-minute token budget
+#33  t1   4000.low         gpt-oss-120b  HTTP 200  first content 1903ms   total   2245ms  tokens 3706
+#34  t1   4000.low         gpt-oss-20b   HTTP 200  first content 525ms    total    681ms  tokens 3634
+     waiting 26s for gpt-oss-120b's per-minute token budget
+#35  t1   4000.medium      gpt-oss-120b  HTTP 200  first content 642ms    total    774ms  tokens 3793
+#36  t1   4000.medium      gpt-oss-20b   HTTP 200  first content 786ms    total    831ms  tokens 3741
+#37  t1   700.low          gpt-oss-120b  HTTP 200  first content 522ms    total    634ms  tokens 904
+#38  t1   700.low          gpt-oss-20b   HTTP 200  first content 1116ms   total   1147ms  tokens 869
+     waiting 2s for gpt-oss-120b's per-minute token budget
+#39  t1   700.medium       gpt-oss-120b  HTTP 200  first content 652ms    total    784ms  tokens 971
+#40  t1   700.medium       gpt-oss-20b   HTTP 200  first content 833ms    total    907ms  tokens 1139
+
+==================== Probe summary ====================
+40 calls in probe.jsonl; 40 of the 60-call cap used.
+Tokens in the last 24 h, as counted by this tool only: gpt-oss-120b 47588, gpt-oss-20b 46748 (it stops before 150000).
+
+Test 0: shared budgets
+  - Not run, or incomplete.
+
+Test 1: latency spread
+  - gpt-oss-120b: 20 of 20 OK. First content median 718 ms, max 1903 ms. Total median 868 ms, max 2245 ms.
+  - gpt-oss-120b by effort: low = 56 reasoning tokens, first content 588 ms; medium = 244 reasoning tokens, first content 1029 ms (medians).
+  - gpt-oss-20b: 20 of 20 OK. First content median 676 ms, max 1687 ms. Total median 733 ms, max 1741 ms.
+  - gpt-oss-20b by effort: low = 41 reasoning tokens, first content 602 ms; medium = 194 reasoning tokens, first content 761 ms (medians).
+  - Only 20 calls per model, spread over 6 size/effort cells, so treat these medians as rough.
+  - Real prompt tokens are 87% of the chars/4 estimate (median).
+    call  model         prompt est>real  effort  HTTP  1st reasoning ms  1st content ms  total ms  out tok  reasoning tok  queue ms  finish
+    #1    gpt-oss-120b  728>774          low     200   308               309             376       92       56             159       stop
+    #2    gpt-oss-20b   724>771          low     200   276               324             347       60       28             156       stop
+    #3    gpt-oss-120b  711>760          medium  200   589               1675            1781      217      148            371       stop
+    #4    gpt-oss-20b   784>819          medium  200   489               700             716       149      129            368       stop
+    #5    gpt-oss-120b  3020>2633        low     200   567               573             633       92       56             291       stop
+    #6    gpt-oss-20b   3052>2659        low     200   499               588             615       60       28             287       stop
+    #7    gpt-oss-120b  3034>2645        medium  200   667               955             1146      385      263            371       stop
+    #8    gpt-oss-20b   3084>2685        medium  200   586               713             853       177      142            369       stop
+    #9    gpt-oss-120b  4070>3485        low     200   707               816             1035      194      76             376       stop
+    #10   gpt-oss-20b   4091>3502        low     200   651               652             749       147      31             367       stop
+    #11   gpt-oss-120b  4000>3428        medium  200   651               1361            1599      385      263            321       stop
+    #12   gpt-oss-20b   4005>3432        medium  200   628               783             820       177      142            368       stop
+    #13   gpt-oss-120b  718>766          low     200   486               488             555       92       56             319       stop
+    #14   gpt-oss-20b   776>813          low     200   410               461             592       155      52             278       stop
+    #15   gpt-oss-120b  705>755          medium  200   460               696             869       391      293            242       stop
+    #16   gpt-oss-20b   749>791          medium  200   493               622             650       149      129            367       stop
+    #17   gpt-oss-120b  3011>2626        low     200   616               1328            1730      254      63             319       stop
+    #18   gpt-oss-20b   3078>2680        low     200   552               616             658       79       41             338       stop
+    #19   gpt-oss-120b  3039>2649        medium  200   457               1167            1375      385      263            161       stop
+    #20   gpt-oss-20b   3057>2663        medium  200   496               739             796       292      234            281       stop
+    #21   gpt-oss-120b  4088>3500        low     200   493               602             665       98       61             160       stop
+    #22   gpt-oss-20b   4016>3441        low     200   544               1157            1262      155      52             286       stop
+    #23   gpt-oss-120b  4002>3430        medium  200   703               1120            1260      297      225            376       stop
+    #24   gpt-oss-20b   4044>3464        medium  200   1208              1687            1741      292      234            955       stop
+    #25   gpt-oss-120b  779>815          low     200   379               739             868       109      44             157       stop
+    #26   gpt-oss-20b   781>817          low     200   389               390             642       285      45             282       stop
+    #27   gpt-oss-120b  709>759          medium  200   378               407             540       227      140            158       stop
+    #28   gpt-oss-20b   753>794          medium  200   277               399             448       193      158            156       stop
+    #29   gpt-oss-120b  3066>2671        low     200   460               486             523       41       18             160       stop
+    #30   gpt-oss-20b   3063>2668        low     200   584               630             649       79       41             369       stop
+    #31   gpt-oss-120b  3066>2671        medium  200   591               1102            1315      588      478            295       stop
+    #32   gpt-oss-20b   3009>2624        medium  200   586               852             911       293      230            372       stop
+    #33   gpt-oss-120b  4029>3452        low     200   706               1903            2245      254      63             379       stop
+    #34   gpt-oss-20b   4072>3487        low     200   524               525             681       147      31             285       stop
+    #35   gpt-oss-120b  4084>3496        medium  200   389               642             774       297      225            56        stop
+    #36   gpt-oss-20b   4025>3448        medium  200   410               786             831       293      230            157       stop
+    #37   gpt-oss-120b  733>778          low     200   517               522             634       126      49             319       stop
+    #38   gpt-oss-20b   748>790          low     200   395               1116            1147      79       41             275       stop
+    #39   gpt-oss-120b  704>754          medium  200   560               652             784       217      148            337       stop
+    #40   gpt-oss-20b   702>753          medium  200   490               833             907       386      324            367       stop
+
+Test 2: is max_completion_tokens charged up front?
+  - Not run.
+
+Test 3: one request larger than the per-minute token limit
+  - Not run.
+
+Test 4: requests per minute
+  - Not run.
+
+Test 5: requests in flight
+  - Not run.
+
+Test 6: cached tokens
+  - Not run.
+
+Daily reset clues (x-ratelimit-reset-requests)
+  - gpt-oss-120b: 4m42.752s at 17:24:42 (remaining 996); 26m51.358s at 17:29:55 (remaining 981).
+  - gpt-oss-20b: 3m16.544s at 17:24:42 (remaining 997); 25m24.747s at 17:29:55 (remaining 982).
+  - Seconds to minutes: the daily request budget refills continuously. Near 24 h: a rolling window. Counting down to one clock time: a fixed reset. No header covers tokens per day, so assume it behaves the same until the ledger says otherwise.
+
+Check by hand:
+  - Compare the limit headers in Test 0 with the console's limits page.
+  - Copy one error body per limit type (Tests 3 and 4) into Table 1's 'What it returns when a limit is hit' row.
+  - Daily limits were not tested. Any daily-limit 429 from a later run is saved to daily_limit_429.jsonl; `probe -scan` lists them.
+
+Key leak check: no file in data/runs/standin-calibration/probe contains the API key, "gsk_" or "Bearer ".
+probe exit 0

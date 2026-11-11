@@ -193,8 +193,10 @@ func TestUse24h(t *testing.T) {
 	_ = os.MkdirAll(runs, 0o755)
 	tr := fmt.Sprintf(`{"request_id":"r1","kind":"model","step":"decide","start_ms":10,"attrs":{"model":"big","prompt_tokens":200,"completion_tokens":20}}
 {"request_id":"r1","kind":"model","step":"verify","start_ms":20,"attrs":{"model":"small","prompt_tokens":300,"completion_tokens":30,"cache_hit":true}}
-{"request_id":"r1","kind":"request","step":"request","attrs":{"arrival":%q}}
-`, recent.Format(time.RFC3339Nano))
+{"request_id":"r1","kind":"request","step":"request","attrs":{"arrival":%q,"source":"real"}}
+{"request_id":"s1","kind":"model","step":"decide","start_ms":10,"attrs":{"model":"big","prompt_tokens":9000,"completion_tokens":90}}
+{"request_id":"s1","kind":"request","step":"request","attrs":{"arrival":%q,"source":"stand-in"}}
+`, recent.Format(time.RFC3339Nano), recent.Format(time.RFC3339Nano))
 	if err := os.WriteFile(filepath.Join(runs, "traces.jsonl"), []byte(tr), 0o644); err != nil {
 		t.Fatal(err)
 	}

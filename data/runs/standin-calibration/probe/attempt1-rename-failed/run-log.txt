@@ -1,0 +1,65 @@
+Plan (most calls each test can make): t1 40 = 40. Cap 60: 0 used, 60 remain.
+Token stop: before 150000 tokens in 24 h on either model (ledger so far: gpt-oss-120b 0, gpt-oss-20b 0).
+
+--- t1: latency spread
+#1   t1   700.low          gpt-oss-120b  HTTP 200  first content 480ms    total    589ms  tokens 946
+#2   t1   700.low          gpt-oss-20b   HTTP 200  first content 405ms    total    437ms  tokens 836
+#3   t1   700.medium       gpt-oss-120b  HTTP 200  first content 1055ms   total   1246ms  tokens 1347
+#4   t1   700.medium       gpt-oss-20b   HTTP 200  first content 771ms    total    918ms  tokens 1067
+#5   t1   3000.low         gpt-oss-120b  HTTP 200  first content 779ms    total    918ms  tokens 2756
+#6   t1   3000.low         gpt-oss-20b   HTTP 200  first content 1160ms   total   1274ms  tokens 2829
+     waiting 15s for gpt-oss-120b's per-minute token budget
+#7   t1   3000.medium      gpt-oss-120b  HTTP 200  first content 753ms    total    838ms  tokens 2786
+stopped in t1: rename data\runs\standin-calibration\probe\probe_state.json.tmp data\runs\standin-calibration\probe\probe_state.json: Access is denied.
+
+==================== Probe summary ====================
+7 calls in probe.jsonl; 7 of the 60-call cap used.
+Tokens in the last 24 h, as counted by this tool only: gpt-oss-120b 7835, gpt-oss-20b 4732 (it stops before 150000).
+
+Test 0: shared budgets
+  - Not run, or incomplete.
+
+Test 1: latency spread
+  - gpt-oss-120b: 4 of 4 OK. First content median 766 ms, max 1055 ms. Total median 878 ms, max 1246 ms.
+  - gpt-oss-120b by effort: low = 46 reasoning tokens, first content 629 ms; medium = 286 reasoning tokens, first content 904 ms (medians).
+  - gpt-oss-20b: 3 of 3 OK. First content median 771 ms, max 1160 ms. Total median 918 ms, max 1274 ms.
+  - gpt-oss-20b by effort: low = 36 reasoning tokens, first content 783 ms; medium = 234 reasoning tokens, first content 771 ms (medians).
+  - Only 4 calls per model, spread over 6 size/effort cells, so treat these medians as rough.
+  - Real prompt tokens are 104% of the chars/4 estimate (median).
+    call  model         prompt est>real  effort  HTTP  1st reasoning ms  1st content ms  total ms  out tok  reasoning tok  queue ms  finish
+    #1    gpt-oss-120b  785>820          low     200   478               480             589       126      49             319       stop
+    #2    gpt-oss-20b   730>776          low     200   390               405             437       60       28             270       stop
+    #3    gpt-oss-120b  710>759          medium  200   533               1055            1246      588      478            311       stop
+    #4    gpt-oss-20b   729>775          medium  200   487               771             918       292      234            367       stop
+    #5    gpt-oss-120b  3032>2643        low     200   654               779             918       113      42             358       stop
+    #6    gpt-oss-20b   3081>2683        low     200   1157              1160            1274      146      43             942       stop
+    #7    gpt-oss-120b  3049>2657        medium  200   627               753             838       129      95             320       stop
+
+Test 2: is max_completion_tokens charged up front?
+  - Not run.
+
+Test 3: one request larger than the per-minute token limit
+  - Not run.
+
+Test 4: requests per minute
+  - Not run.
+
+Test 5: requests in flight
+  - Not run.
+
+Test 6: cached tokens
+  - Not run.
+
+Daily reset clues (x-ratelimit-reset-requests)
+  - gpt-oss-120b: 1m26.4s at 17:22:12 (remaining 999); 5m24.734s at 17:22:33 (remaining 996).
+  - gpt-oss-20b: 1m26.4s at 17:22:13 (remaining 999); 4m15.659s at 17:22:17 (remaining 997).
+  - Seconds to minutes: the daily request budget refills continuously. Near 24 h: a rolling window. Counting down to one clock time: a fixed reset. No header covers tokens per day, so assume it behaves the same until the ledger says otherwise.
+
+Check by hand:
+  - Compare the limit headers in Test 0 with the console's limits page.
+  - Copy one error body per limit type (Tests 3 and 4) into Table 1's 'What it returns when a limit is hit' row.
+  - Daily limits were not tested. Any daily-limit 429 from a later run is saved to daily_limit_429.jsonl; `probe -scan` lists them.
+
+Key leak check: no file in data/runs/standin-calibration/probe contains the API key, "gsk_" or "Bearer ".
+probe: rename data\runs\standin-calibration\probe\probe_state.json.tmp data\runs\standin-calibration\probe\probe_state.json: Access is denied.
+probe exit 1
