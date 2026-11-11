@@ -1,0 +1,25 @@
+Scenario eval-noretrieval, source real (https://api.groq.com/openai/v1), 7 request(s), one every 30s (about 3m0s), max 4 at once.
+  setting none: retrieval off, one memory call per question, no passages, no checks
+  understand openai/gpt-oss-20b     max_completion_tokens  512, effort low    timeouts first 4s, stall 1.5s, total 6.586s
+  decide     openai/gpt-oss-120b    max_completion_tokens 1024, effort low    timeouts first 4s, stall 1.5s, total 9.172s
+  draft      openai/gpt-oss-120b    max_completion_tokens 1024, effort low    timeouts first 4s, stall 1.5s, total 9.172s
+  verify     openai/gpt-oss-20b     max_completion_tokens  512, effort low    timeouts first 4s, stall 1.5s, total 6.586s
+  memory     openai/gpt-oss-120b    max_completion_tokens 1024, effort low    timeouts first 4s, stall 1.5s, total 9.172s
+Deadline 30s per request; tool timeout 1.5s x 2 attempts; cache write; stop at a daily 429: true; outputs in data/runs
+
+Projected use, an upper bound: every question answered in one round, draft seeing all passages.
+Each redraft would add a draft and a verify; each refusal saves both.
+  model                         last 24 h           this run            after   daily budget   headroom
+  openai/gpt-oss-120b     181659 ( 114 calls)     4620 (   7 calls)           186279         200000      13721
+  openai/gpt-oss-20b      121028 ( 116 calls)        0 (   0 calls)           121028         200000      78972
+  Daily budgets are from the account's limits page: no header reports tokens per day. Last 24 h is from data/probe/probe.jsonl, data/runs
+Q01 none 001        ok           first    592 ms (draft -) total    592 ms untracked 0.6 ms retries 0 tokens 275/40 calls 1 | The Transformer paper uses **4000 warm‑up steps** in its learning‑rate...
+Q06 none 002        ok           first    635 ms (draft -) total    635 ms untracked 0.0 ms retries 0 tokens 311/61 calls 1 | I don’t know; the paper does not provide that specific dev‑perplexity ...
+Q10 none 003        ok           first    517 ms (draft -) total    517 ms untracked 0.0 ms retries 0 tokens 278/156 calls 1 | The “big” Transformer described in **“Attention Is All You Need”** has...
+Q13 none 004        ok           first    632 ms (draft -) total    632 ms untracked 0.0 ms retries 0 tokens 269/134 calls 1 | I’m sorry, but I don’t know the exact sentences‑per‑second figure repo...
+Q16 none 005        ok           first    481 ms (draft -) total    481 ms untracked 0.0 ms retries 0 tokens 274/67 calls 1 | The Transformer (big) model attains about **41 BLEU** on the WMT 2014 ...
+Q19 none 006        ok           first    436 ms (draft -) total    436 ms untracked 0.0 ms retries 0 tokens 272/29 calls 1 | The encoder stack consists of **6 identical layers**.
+Q20 none 007        ok           first    436 ms (draft -) total    436 ms untracked 0.7 ms retries 0 tokens 268/31 calls 1 | The base Transformer model uses **8 parallel attention heads**.
+
+Sent 7, recorded 7, not recorded 0, not sent 0. Most untracked time in one request: 0.7 ms.
+eval-noretrieval exit 0
