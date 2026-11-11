@@ -5,7 +5,8 @@
     "understand": "openai/gpt-oss-20b",
     "decide": "openai/gpt-oss-120b",
     "draft": "openai/gpt-oss-120b",
-    "verify": "openai/gpt-oss-20b"
+    "verify": "openai/gpt-oss-20b",
+    "memory": "openai/gpt-oss-120b"
   },
   "retrieval_setting": "s512-ts-k5",
   "retrieval": {
@@ -24,7 +25,8 @@
     "understand": {"max_completion_tokens": 512, "reasoning_effort": "low"},
     "decide": {"max_completion_tokens": 1024, "reasoning_effort": "low"},
     "draft": {"max_completion_tokens": 1024, "reasoning_effort": "low"},
-    "verify": {"max_completion_tokens": 512, "reasoning_effort": "low"}
+    "verify": {"max_completion_tokens": 512, "reasoning_effort": "low"},
+    "memory": {"max_completion_tokens": 1024, "reasoning_effort": "low"}
   },
   "max_concurrent": 4,
   "max_attempts": 3,
@@ -33,11 +35,13 @@
   "on_verify_unavailable": "refuse",
   "cache": {"mode": "readwrite", "dir": "data/cache"},
   "out_dir": "data/runs",
+  "daily_tokens": {"openai/gpt-oss-120b": 200000, "openai/gpt-oss-20b": 200000},
   "notes": {
     "timeouts": "From data/probe/probe.jsonl: go run ./cmd/relay -derive-timeouts data/probe/probe.jsonl. A test fails if these drift from what the probe supports.",
     "retrieval.timeout_ms": "3 x the slowest of 18 timed tool runs (449 ms; 206-449 ms over s256/s512/s1024, Python start included), rounded up to 500 ms. Retried once: a retry costs ~0.3 s and no tokens.",
     "deadline_ms": "A choice, not a measurement: about 6 x the unloaded pipeline (4 model calls at ~0.4-1.3 s each plus a ~0.3 s tool run). The limiter refuses at once when a wait would pass it.",
     "cache.mode": "readwrite for eval reruns; use write for latency runs, where a hit would fake the timing.",
+    "daily_tokens": "From the account's limits page (docs/budget.md); no header reports tokens per day. Used only to print the pre-run projection, never to pace.",
     "verify_context": "retrieved, not cited: a Q16 draft citing only the 6.1 passage (41.0) passes the number check, and a verify that saw only that passage would pass it too, never seeing the abstract's 41.8."
   }
 }

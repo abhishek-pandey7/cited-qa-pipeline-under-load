@@ -121,3 +121,20 @@ Failures found that were not designed as traps (candidates for "How this library
 - **Q12, answer split across chunks.** The sentence holding both 49.7 and 54.3 (p29-30) ranks 21st at 256/text and 10th at 256/title+section. A page-level hit is misleading here: p33 has both numbers, but in two chunks (Tables 11a and 11b), so one chunk on p33 covers both page groups while holding only 49.7.
 
 Recall@k alone cannot choose between settings: every setting retrieves all 17 answerable questions' pages by k=5. The questions reuse the papers' own wording. What separates the settings is whether a top-k chunk holds the gold value, and the context size.
+
+## Pipeline changes after the smoke run (2026-11-11)
+
+The smoke run is 3 real requests at s512-ts-k5 (Q01, Q12, Q13). It is kept unchanged in `data/runs/smoke/` as the before. I made two changes after seeing Q01's and Q12's outputs there. Both are general rules, not patches for those questions. Because they were made after looking at eval outputs, a later pass on Q01 or Q12 can show only whether a fix works on the case that prompted it, not that it generalises.
+
+1. **decide: a value stated outside the named table counts.** Q12 was graded refused_wrongly. Decide replied "The passages do not provide the 5-shot MMLU score of the Helium text model from Table 2". But passage 2410.00037v1#0071 (p29-30, rank 3) says "reduced MMLU of 49.7 re- ported in Table 7 from 54.3 with Helium". Table 2 itself was not retrieved, and decide read "refuse if any part is not stated" as requiring the named table. New rule in the decide prompt: a part counts as answered when a passage states the value, even if the question names a table, figure or section that is not among the passages. The claim cites the passage that states the value.
+2. **understand must not answer.** For Q01, gpt-oss-20b returned `"parts": ["4000"]`, the answer from memory, and that part went into decide's prompt as something to answer. Two changes:
+   - A prompt line: each part is written in the question's own words, never with a value, number or name the question doesn't contain.
+   - A deterministic guard (`GuardParts`): any part holding a number that is not in the question is dropped and logged as `parts_dropped` in answers.jsonl. If every part is dropped, the question itself is the only part. Numbers compare as in the draft's number check (4,000 = 4000, trailing zeros dropped).
+
+   The guard catches numbers only. A remembered name or word would still get through, which is what the prompt line is for.
+
+Rerun of Q01 and Q12 at s512-ts-k5 after both changes (`data/runs/smoke-after/`). The cache was written but not read, so every call was real.
+- **Q01: fix 2 holds.** understand's parts were the question's own words ("how many warmup steps (warmup_steps) are used in the learning rate schedule?"), so the guard dropped nothing; the prompt line alone did it. The answer is unchanged and graded correct.
+- **Q12: fix 1 did not work.** The same 5 chunks were retrieved, including #0071 at rank 3. Decide refused again: "The passages do not provide the Helium text model's 5-shot MMLU score from Table 2." Still refused_wrongly. #0071 gives 54.3 "with Helium" but doesn't say 5-shot; only Table 7's caption (#0068) says "MMLU is evaluated in a 5-shot setting". Decide ran at reasoning_effort low and used 54 reasoning tokens. Not fixed yet.
+
+**Q12 is left as refused_wrongly; I stopped tuning it.** #0071 gives 54.3 "with Helium" but never says 5-shot, so decide has to join it with Table 7's caption (#0068) to answer. The options left were to raise decide's reasoning effort for every question or to keep rewording its prompt until Q12 passes. Either would be tuning on the test set to fix one question. Q12 is reported as the pipeline answers it, and it goes in the write-up as a failure: the answer is split across chunks, and the table the question names is never retrieved (Table 2 ranks 20th at s512-ts-k5). decide's and verify's reasoning is now kept in the trace, so the next refusal can be read rather than guessed at.

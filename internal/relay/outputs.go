@@ -81,7 +81,8 @@ func (o *Outputs) Write(r *Result) error {
 		"arrival": r.Arrival.UTC().Format(time.RFC3339Nano), "status": r.Status,
 		"first_token_ms": r.FirstTokenMS, "draft_first_token_ms": r.DraftFirstTokenMS, "total_ms": r.TotalMS, "retries": r.Retries,
 		"tokens_in": r.TokensIn, "tokens_out": r.TokensOut, "calls": r.Calls, "cache_hits": r.CacheHits,
-		"decision": r.Decision, "rounds": r.Rounds, "error": r.Error,
+		"decision": r.Decision, "rounds": r.Rounds, "parts_dropped": r.PartsDropped, "untracked_ms": r.UntrackedMS,
+		"error": r.Error,
 	}}
 	if err := enc.Encode(summary); err != nil {
 		return err
@@ -90,7 +91,8 @@ func (o *Outputs) Write(r *Result) error {
 		"request_id": r.RequestID, "question_id": r.QuestionID, "scenario": r.Scenario, "source": r.Source,
 		"setting": r.Setting, "status": r.Status, "question": r.Question, "reply": r.Reply,
 		"citations": r.Citations, "decision": r.Decision, "rounds": r.Rounds, "problems": r.Problems,
-		"retrieved": r.Retrieved, "parts": r.Parts, "unverified": r.Unverified, "notes": r.Notes, "error": r.Error,
+		"retrieved": r.Retrieved, "parts": r.Parts, "parts_dropped": r.PartsDropped, "unverified": r.Unverified,
+		"notes": r.Notes, "error": r.Error,
 	})
 	if err != nil {
 		return err
@@ -130,35 +132,99 @@ func (o *Outputs) Close() error {
 	return errors.Join(o.csv.Error(), o.results.Close(), o.traces.Close(), o.answers.Close())
 }
 
-// Batch sends questions open-loop: question i arrives at start + i x
-// Interval whether or not earlier ones have finished, so a slow system
-// builds a queue instead of slowing the arrivals.
-type Batch struct {
+// Job is one request to send: a question under one pipeline (setting).
+type Job struct {
+	Question Question
 	Pipeline *Pipeline
-	Out      *Outputs
 	Scenario string
-	Interval time.Duration
 }
 
+// Batch sends jobs open-loop: job i arrives at start + i x Interval whether
+// or not earlier ones have finished, so a slow system builds a queue instead
+// of slowing the arrivals.
+//
+// With StopOnDaily, the first request ended by a daily limit stops the
+// batch: no further arrivals are sent, requests in flight finish, and every
+// request ended by the daily limit is left unrecorded, so a later -resume
+// sends it again.
+type Batch struct {
+	Pipeline    *Pipeline // for Run
+	Out         *Outputs
+	Scenario    string // for Run
+	Interval    time.Duration
+	StopOnDaily bool
+}
+
+// BatchReport says how a batch ended.
+type BatchReport struct {
+	Sent, Recorded, Unrecorded int
+	NotSent                    int    // jobs never sent because the batch stopped
+	StoppedBy                  string // the daily limit that stopped it, or ""
+}
+
+// Run sends qs under the batch's own pipeline and scenario.
 func (b *Batch) Run(ctx context.Context, qs []Question) ([]*Result, error) {
+	jobs := make([]Job, len(qs))
+	for i, q := range qs {
+		jobs[i] = Job{Question: q, Pipeline: b.Pipeline, Scenario: b.Scenario}
+	}
+	res, _, err := b.RunJobs(ctx, jobs)
+	return res, err
+}
+
+func (b *Batch) RunJobs(ctx context.Context, jobs []Job) ([]*Result, BatchReport, error) {
 	stamp := time.Now().UTC().Format("20060102T150405")
 	start := time.Now()
-	results := make([]*Result, len(qs))
-	errs := make([]error, len(qs))
+	results := make([]*Result, len(jobs))
+	errs := make([]error, len(jobs))
+	stop := make(chan struct{})
+	var once sync.Once
+	var mu sync.Mutex
+	var rep BatchReport
 	var wg sync.WaitGroup
-	for i, q := range qs {
+	for i, j := range jobs {
 		arrival := start.Add(time.Duration(i) * b.Interval)
-		if err := SleepCtx(ctx, time.Until(arrival)); err != nil {
+		t := time.NewTimer(time.Until(arrival))
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+		case <-stop:
+		}
+		t.Stop()
+		if ctx.Err() != nil || isClosed(stop) {
+			rep.NotSent = len(jobs) - i
 			break
 		}
-		id := fmt.Sprintf("%s-%s-%03d", b.Scenario, stamp, i+1)
+		rep.Sent++
+		id := fmt.Sprintf("%s-%s-%03d", j.Scenario, stamp, i+1)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = b.Pipeline.Run(ctx, id, b.Scenario, q, arrival)
-			errs[i] = b.Out.Write(results[i])
+			r := j.Pipeline.Run(ctx, id, j.Scenario, j.Question, arrival)
+			results[i] = r
+			mu.Lock()
+			defer mu.Unlock()
+			if b.StopOnDaily && r.DailyLimited {
+				rep.Unrecorded++
+				if rep.StoppedBy == "" {
+					rep.StoppedBy = r.Error
+				}
+				once.Do(func() { close(stop) })
+				return
+			}
+			rep.Recorded++
+			errs[i] = b.Out.Write(r)
 		}()
 	}
 	wg.Wait()
-	return results, errors.Join(errs...)
+	return results, rep, errors.Join(errs...)
+}
+
+func isClosed(c chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }

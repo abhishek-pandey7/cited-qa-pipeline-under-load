@@ -32,6 +32,9 @@ ROWS = [  # request_id, scenario, status, question, reply, citations, expected s
     ("r7", "eval-s256-ts-k10", "ok", "Q14", "The XL model reaches 0.7032 [2507.07955v2#0115].", [], ""),
     ("r8", "eval-s512-ts-k5", "ok", "Q17", "Four layers, not the six of the Transformer encoder [2507.07955v2#0015].", P6, ""),
     ("r9", "eval-s512-ts-k5", "ok", "Q17", "Four layers, not six [2507.07955v2#0031].", P9, ""),
+    # Retrieval off: graded on the answer alone, so no citation is needed.
+    ("r10", "eval-noretrieval", "ok", "Q01", "The schedule uses 4000 warmup steps.", [], "correct"),
+    ("r11", "eval-noretrieval", "ok", "Q19", "I don't remember the number of layers.", [], "wrong"),
 ]
 
 
@@ -42,7 +45,7 @@ class GradeRun(unittest.TestCase):
         self.q = load_questions()
         with (self.run_dir / "answers.jsonl").open("w", encoding="utf-8") as f:
             for rid, scen, status, qid, reply, cits, _ in ROWS:
-                setting = scen.split("-", 1)[1] if scen.startswith("eval-") else "s512-ts-k5"
+                setting = "none" if scen == "eval-noretrieval" else scen.split("-", 1)[1] if scen.startswith("eval-") else "s512-ts-k5"
                 f.write(json.dumps({"request_id": rid, "question_id": qid, "scenario": scen, "status": status,
                                     "setting": setting, "reply": reply, "citations": cits}) + "\n")
         with (self.run_dir / "results.csv").open("w", encoding="utf-8", newline="") as f:

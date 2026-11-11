@@ -19,7 +19,8 @@ const library = `The library is three papers:
 const understandSystem = `You are the understand step of an assistant that answers questions only from a small library of research papers.
 ` + library + `
 
-Read the question and work out what it asks. Do not answer it.
+Read the question and work out what it asks. Do not answer it: you have not seen the papers.
+Write each part in the question's own words. Never put a value, number or name into a part that the question does not contain, even if you think you know the answer.
 Reply with JSON only, no other text:
 {"paper": "<arXiv id of the paper it is about, or null>", "parts": ["<each separate thing the question asks for, one per item>"], "search_terms": ["<a few extra keywords a text search should use>"]}`
 
@@ -32,8 +33,14 @@ Reply with JSON only, no other text:
 {"decision": "answer" or "refuse", "claims": [{"part": "<the part>", "claim": "<the fact, numbers copied exactly as the passage writes them>", "chunk_ids": ["<id of a passage that states it>"]}], "missing": "<what the passages do not state, if you refuse>"}
 Rules:
 - Decide "refuse" if any part is not stated in the passages. Do not guess, round, convert or compute numbers.
+- A part counts as answered when a passage states the value, even if the question names a table, figure or section that is not among the passages. Cite the passage that states the value.
 - Every claim cites at least one passage id that states it.
 - If two passages give different values for the same thing, include both claims, each with its own id.`
+
+const memorySystem = `You are the memory step of a test that measures what a model remembers about three research papers. You get no passages from them.
+` + library + `
+
+Answer the question from what you remember of the paper, in one or two sentences, with numbers as you remember them. If you do not know, or the paper does not say, say so instead of guessing.`
 
 const draftSystem = `You are the draft step of an assistant that answers questions only from a small library of research papers.
 ` + library + `
@@ -125,6 +132,10 @@ func draftMessages(question string, claims []claim, chunks []Chunk, prev string,
 		user += fmt.Sprintf("\n\nYour previous draft failed these checks:\n%s\n\nPrevious draft:\n%s\n\nWrite a corrected reply.", bullets(problems), prev)
 	}
 	return []groq.Message{{Role: "system", Content: draftSystem}, {Role: "user", Content: user}}
+}
+
+func memoryMessages(question string) []groq.Message {
+	return []groq.Message{{Role: "system", Content: memorySystem}, {Role: "user", Content: "Question: " + question}}
 }
 
 func verifyMessages(question string, chunks []Chunk, draft string) []groq.Message {

@@ -1,8 +1,19 @@
 // Command relay runs the question-answering pipeline over eval/questions.csv.
 //
 //	go run ./cmd/relay -derive-timeouts data/probe/probe.jsonl   # how the timeouts were set; no calls
-//	go run ./cmd/relay -dry-run                                  # resolved config and plan; no calls
-//	go run ./cmd/relay -scenario eval-s512-ts-k5 -ids Q01,Q13    # run against config's base_url
+//	go run ./cmd/relay -scenario eval-steady -settings s256-ts-k5,s512-ts-k3,s512-ts-k5 -interval 30s -dry-run
+//	go run ./cmd/relay -scenario eval-steady -settings ... -interval 30s -cache write -allow-real
+//	go run ./cmd/relay -scenario eval-noretrieval -setting none -ids Q01,Q06 -interval 30s -allow-real
+//
+// With several settings, each question is asked under every setting before
+// the next question (Q01 under all of them, then Q02...), one arrival every
+// -interval. Every plan prints the tokens it is projected to use per model
+// against the last 24 hours of real use, before any call.
+//
+// A daily-limit 429 stops the run (-stop-on-daily, on by default): no more
+// arrivals, requests in flight finish, and those the daily limit cut short
+// are not recorded. -resume then skips (scenario, question, setting) triples
+// already in results.csv.
 //
 // Calls to Groq itself (base_url on api.groq.com) are refused unless
 // -allow-real is given. The stand-in only changes base_url (or -base-url).
@@ -21,6 +32,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -29,37 +41,50 @@ import (
 	"the-relay/internal/relay"
 )
 
+type options struct {
+	config, questions, ids, scenario string
+	setting, settings                string
+	baseURL, out, cache, derive      string
+	ledger                           string
+	interval                         time.Duration
+	allowReal, dryRun, resume        bool
+	stopOnDaily                      bool
+}
+
 func main() {
-	var (
-		configPath = flag.String("config", "config/relay.json", "pipeline config")
-		questions  = flag.String("questions", "eval/questions.csv", "questions CSV (question_id, question)")
-		ids        = flag.String("ids", "", "comma-separated question ids to run (default: all)")
-		scenario   = flag.String("scenario", "", "scenario name for results.csv; eval* rows are graded later")
-		setting    = flag.String("setting", "", "override retrieval_setting, e.g. s256-ts-k10")
-		baseURL    = flag.String("base-url", "", "override base_url (point it at the stand-in)")
-		outDir     = flag.String("out", "", "override out_dir (results.csv, traces.jsonl, answers.jsonl)")
-		interval   = flag.Duration("interval", 0, "open-loop gap between arrivals (0: all at once)")
-		allowReal  = flag.Bool("allow-real", false, "allow calls to the real Groq API")
-		dryRun     = flag.Bool("dry-run", false, "print the resolved config and plan; no calls")
-		derive     = flag.String("derive-timeouts", "", "print the timeouts a probe.jsonl supports, then exit")
-	)
+	var o options
+	flag.StringVar(&o.config, "config", "config/relay.json", "pipeline config")
+	flag.StringVar(&o.questions, "questions", "eval/questions.csv", "questions CSV (question_id, question)")
+	flag.StringVar(&o.ids, "ids", "", "comma-separated question ids to run (default: all)")
+	flag.StringVar(&o.scenario, "scenario", "", "scenario name for results.csv; eval* rows are graded later")
+	flag.StringVar(&o.setting, "setting", "", "override retrieval_setting, e.g. s256-ts-k10, or none (retrieval off)")
+	flag.StringVar(&o.settings, "settings", "", "comma-separated settings, interleaved per question (overrides -setting)")
+	flag.StringVar(&o.baseURL, "base-url", "", "override base_url (point it at the stand-in)")
+	flag.StringVar(&o.out, "out", "", "override out_dir (results.csv, traces.jsonl, answers.jsonl)")
+	flag.StringVar(&o.cache, "cache", "", "override cache.mode: readwrite, write (never read: real timings) or off")
+	flag.StringVar(&o.derive, "derive-timeouts", "", "print the timeouts a probe.jsonl supports, then exit")
+	flag.StringVar(&o.ledger, "ledger", "data/probe/probe.jsonl,data/runs", "probe logs and run directories holding today's real use")
+	flag.DurationVar(&o.interval, "interval", 0, "open-loop gap between arrivals (0: all at once)")
+	flag.BoolVar(&o.allowReal, "allow-real", false, "allow calls to the real Groq API")
+	flag.BoolVar(&o.dryRun, "dry-run", false, "print the plan and projection; no model calls")
+	flag.BoolVar(&o.resume, "resume", false, "skip (scenario, question, setting) triples already in results.csv")
+	flag.BoolVar(&o.stopOnDaily, "stop-on-daily", true, "stop at the first daily-limit 429 and don't record the requests it cut short")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, os.Stdout, *configPath, *questions, *ids, *scenario, *setting, *baseURL, *outDir, *derive, *interval, *allowReal, *dryRun); err != nil {
+	if err := run(ctx, os.Stdout, o); err != nil {
 		fmt.Fprintln(os.Stderr, "relay:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, out io.Writer, configPath, questionsPath, ids, scenario, settingName, baseURL, outDir, derive string,
-	interval time.Duration, allowReal, dryRun bool) error {
-	cfg, err := relay.LoadConfig(configPath)
+func run(ctx context.Context, out io.Writer, o options) error {
+	cfg, err := relay.LoadConfig(o.config)
 	if err != nil {
 		return err
 	}
-	if derive != "" {
-		recs, err := readRecords(derive)
+	if o.derive != "" {
+		recs, err := readRecords(o.derive)
 		if err != nil {
 			return err
 		}
@@ -67,72 +92,199 @@ func run(ctx context.Context, out io.Writer, configPath, questionsPath, ids, sce
 		if err != nil {
 			return err
 		}
-		d.Report(out, derive, cfg)
+		d.Report(out, o.derive, cfg)
 		return nil
 	}
-	if baseURL != "" {
-		cfg.BaseURL = baseURL
+	if o.baseURL != "" {
+		cfg.BaseURL = o.baseURL
 	}
-	if settingName != "" {
-		cfg.RetrievalSetting = settingName
+	if o.setting != "" {
+		cfg.RetrievalSetting = o.setting
 	}
-	if outDir != "" {
-		cfg.OutDir = outDir
+	if o.out != "" {
+		cfg.OutDir = o.out
+	}
+	if o.cache != "" {
+		cfg.Cache.Mode = o.cache
+	}
+	names := []string{cfg.RetrievalSetting}
+	if o.settings != "" {
+		names = splitList(o.settings)
+		cfg.RetrievalSetting = names[0]
 	}
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	setting, err := relay.ParseSetting(cfg.RetrievalSetting, cfg.Retrieval.IndexRoot)
+	var settings []relay.Setting
+	for _, n := range names {
+		s, err := relay.ParseSetting(n, cfg.Retrieval.IndexRoot)
+		if err != nil {
+			return err
+		}
+		settings = append(settings, s)
+	}
+	qs, err := loadQuestions(o.questions, o.ids)
 	if err != nil {
 		return err
 	}
-	qs, err := loadQuestions(questionsPath, ids)
-	if err != nil {
-		return err
+	if o.scenario == "" {
+		return errors.New("-scenario is required (e.g. eval-steady, or steady for a load test)")
 	}
-	if scenario == "" {
-		return errors.New("-scenario is required (e.g. eval-" + setting.Name + ", or steady for a load test)")
-	}
+
+	// One pipeline per setting, sharing the client, limiter, workers and cache.
 	source := cfg.Source()
-	tool := &relay.ToolRetriever{Command: cfg.Retrieval.Command, Setting: setting}
-	fmt.Fprintf(out, "Scenario %s, source %s (%s), setting %s (%s, fields %s, k=%d), %d question(s), interval %v, max %d at once.\n",
-		scenario, source, cfg.BaseURL, setting.Name, setting.IndexDir, setting.Fields, setting.K, len(qs), interval, cfg.MaxConcurrent)
-	fmt.Fprintf(out, "Tool: %s (query on stdin)\n", strings.Join(append([]string{cfg.Retrieval.Command[0]}, tool.Args()...), " "))
-	for _, s := range []string{relay.StepUnderstand, relay.StepDecide, relay.StepDraft, relay.StepVerify} {
-		f, st, t := cfg.CallTimeouts(s)
-		fmt.Fprintf(out, "  %-10s %-22s max_completion_tokens %4d, effort %-6s timeouts first %v, stall %v, total %v\n",
-			s, cfg.Models.For(s), cfg.Steps[s].MaxCompletionTokens, cfg.Steps[s].ReasoningEffort, f, st, t)
+	key := os.Getenv(cfg.KeyEnv)
+	client := groq.NewClient(cfg.BaseURL, key)
+	client.DailyLimitLog, client.Warn = filepath.Join(cfg.OutDir, "daily_limit_429.jsonl"), os.Stderr
+	tools := map[string]*relay.ToolRetriever{}
+	pipes := map[string]*relay.Pipeline{}
+	var base *relay.Pipeline
+	for _, s := range settings {
+		tools[s.Name] = &relay.ToolRetriever{Command: cfg.Retrieval.Command, Setting: s}
+		if base == nil {
+			base = relay.NewPipeline(cfg, s, client, tools[s.Name])
+			pipes[s.Name] = base
+		} else {
+			pipes[s.Name] = base.ForSetting(s, tools[s.Name])
+		}
 	}
-	fmt.Fprintf(out, "Deadline %v per request; tool timeout %v x %d attempts; cache %s; outputs in %s\n",
-		cfg.Deadline(), cfg.ToolTimeout(), cfg.Retrieval.MaxAttempts, cfg.Cache.Mode, cfg.OutDir)
-	if dryRun {
+	var jobs []relay.Job
+	for _, q := range qs {
+		for _, s := range settings {
+			jobs = append(jobs, relay.Job{Question: q, Pipeline: pipes[s.Name], Scenario: o.scenario})
+		}
+	}
+	if o.resume {
+		done, err := doneTriples(filepath.Join(cfg.OutDir, "results.csv"))
+		if err != nil {
+			return err
+		}
+		kept := jobs[:0]
+		for _, j := range jobs {
+			if !done[triple(j.Scenario, j.Question.ID, j.Pipeline.Setting().Name)] {
+				kept = append(kept, j)
+			}
+		}
+		fmt.Fprintf(out, "Resume: %d of %d requests already in results.csv; %d to send.\n", len(jobs)-len(kept), len(jobs), len(kept))
+		jobs = kept
+	}
+
+	printPlan(out, cfg, o, source, settings, tools, len(jobs))
+	if err := printProjection(ctx, out, cfg, jobs, tools, splitList(o.ledger)); err != nil {
+		return err
+	}
+	if o.dryRun || len(jobs) == 0 {
 		return nil
 	}
-	if source == "real" && !allowReal {
+	if source == "real" && !o.allowReal {
 		return errors.New("base_url is the real Groq API; refusing to call it without -allow-real")
 	}
-	key := os.Getenv(cfg.KeyEnv)
 	if source == "real" && key == "" {
 		return fmt.Errorf("%s is not set; it is read from the environment and never printed", cfg.KeyEnv)
 	}
 
-	client := groq.NewClient(cfg.BaseURL, key)
-	client.DailyLimitLog, client.Warn = cfg.OutDir+"/daily_limit_429.jsonl", os.Stderr
-	p := relay.NewPipeline(cfg, setting, client, tool)
 	outs, err := relay.OpenOutputs(cfg.OutDir)
 	if err != nil {
 		return err
 	}
-	results, runErr := (&relay.Batch{Pipeline: p, Out: outs, Scenario: scenario, Interval: interval}).Run(ctx, qs)
+	results, rep, runErr := (&relay.Batch{Out: outs, Interval: o.interval, StopOnDaily: o.stopOnDaily}).RunJobs(ctx, jobs)
 	err = errors.Join(runErr, outs.Close())
+	maxUntracked := 0.0
 	for _, r := range results {
 		if r == nil {
 			continue
 		}
-		fmt.Fprintf(out, "%s %s %-12s first %7.0f ms total %7.0f ms retries %d tokens %d/%d calls %d cache %d | %s\n",
-			r.RequestID, r.QuestionID, r.Status, r.FirstTokenMS, r.TotalMS, r.Retries, r.TokensIn, r.TokensOut, r.Calls, r.CacheHits, clip(r.Reply, 90))
+		mark := ""
+		if o.stopOnDaily && r.DailyLimited {
+			mark = " [not recorded: daily limit]"
+		}
+		draft := "-"
+		if r.DraftFirstTokenMS != nil {
+			draft = fmt.Sprintf("%.0f", *r.DraftFirstTokenMS)
+		}
+		maxUntracked = max(maxUntracked, r.UntrackedMS)
+		fmt.Fprintf(out, "%s %s %-10s %-12s first %6.0f ms (draft %s) total %6.0f ms untracked %.1f ms retries %d tokens %d/%d calls %d%s | %s\n",
+			r.QuestionID, r.Setting, r.RequestID[len(r.RequestID)-3:], r.Status, r.FirstTokenMS, draft, r.TotalMS, r.UntrackedMS,
+			r.Retries, r.TokensIn, r.TokensOut, r.Calls, mark, clip(r.Reply, 70))
+	}
+	fmt.Fprintf(out, "\nSent %d, recorded %d, not recorded %d, not sent %d. Most untracked time in one request: %.1f ms.\n",
+		rep.Sent, rep.Recorded, rep.Unrecorded, rep.NotSent, maxUntracked)
+	if rep.StoppedBy != "" {
+		fmt.Fprintf(out, "Stopped at a daily limit: %s\nRerun the same command with -resume once the budget is back.\n", rep.StoppedBy)
 	}
 	return err
+}
+
+func printPlan(out io.Writer, cfg *relay.Config, o options, source string, settings []relay.Setting, tools map[string]*relay.ToolRetriever, n int) {
+	fmt.Fprintf(out, "Scenario %s, source %s (%s), %d request(s), one every %v (about %v), max %d at once.\n",
+		o.scenario, source, cfg.BaseURL, n, o.interval, (time.Duration(max(n-1, 0)) * o.interval).Round(time.Second), cfg.MaxConcurrent)
+	memory := false
+	for _, s := range settings {
+		if s.Name == relay.SettingNone {
+			memory = true
+			fmt.Fprintln(out, "  setting none: retrieval off, one memory call per question, no passages, no checks")
+			continue
+		}
+		fmt.Fprintf(out, "  setting %s: %s, fields %s, k=%d; tool %s (query on stdin)\n", s.Name, s.IndexDir, s.Fields, s.K,
+			strings.Join(append([]string{cfg.Retrieval.Command[0]}, tools[s.Name].Args()...), " "))
+	}
+	steps := []string{relay.StepUnderstand, relay.StepDecide, relay.StepDraft, relay.StepVerify}
+	if memory {
+		steps = append(steps, relay.StepMemory)
+	}
+	for _, s := range steps {
+		f, st, t := cfg.CallTimeouts(s)
+		fmt.Fprintf(out, "  %-10s %-22s max_completion_tokens %4d, effort %-6s timeouts first %v, stall %v, total %v\n",
+			s, cfg.Models.For(s), cfg.Steps[s].MaxCompletionTokens, cfg.Steps[s].ReasoningEffort, f, st, t)
+	}
+	fmt.Fprintf(out, "Deadline %v per request; tool timeout %v x %d attempts; cache %s; stop at a daily 429: %v; outputs in %s\n",
+		cfg.Deadline(), cfg.ToolTimeout(), cfg.Retrieval.MaxAttempts, cfg.Cache.Mode, o.stopOnDaily, cfg.OutDir)
+}
+
+func triple(scenario, qid, setting string) string { return scenario + "\x00" + qid + "\x00" + setting }
+
+// doneTriples reads the (scenario, question, setting) triples results.csv
+// already holds. Every recorded row is final, whatever its status.
+func doneTriples(path string) (map[string]bool, error) {
+	done := map[string]bool{}
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return done, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	rows, err := csv.NewReader(f).ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(rows) == 0 {
+		return done, nil
+	}
+	col := map[string]int{}
+	for i, h := range rows[0] {
+		col[h] = i
+	}
+	for _, need := range []string{"scenario", "question_id", "retrieval_setting"} {
+		if _, ok := col[need]; !ok {
+			return nil, fmt.Errorf("%s: no %s column", path, need)
+		}
+	}
+	for _, r := range rows[1:] {
+		done[triple(r[col["scenario"]], r[col["question_id"]], r[col["retrieval_setting"]])] = true
+	}
+	return done, nil
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, x := range strings.Split(s, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func clip(s string, n int) string {
@@ -166,12 +318,7 @@ func loadQuestions(path, ids string) ([]relay.Question, error) {
 	if !ok1 || !ok2 {
 		return nil, fmt.Errorf("%s: needs question_id and question columns", path)
 	}
-	var want []string
-	for _, id := range strings.Split(ids, ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			want = append(want, id)
-		}
-	}
+	want := splitList(ids)
 	var qs []relay.Question
 	for _, row := range rows[1:] {
 		q := relay.Question{ID: row[qi], Text: row[ti]}

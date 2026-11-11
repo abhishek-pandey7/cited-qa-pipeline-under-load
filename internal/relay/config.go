@@ -20,7 +20,11 @@ const (
 	StepDecide     = "decide"
 	StepDraft      = "draft"
 	StepVerify     = "verify"
+	StepMemory     = "memory" // retrieval off: one call, no passages
 )
+
+// SettingNone turns retrieval off: the memory step answers alone.
+const SettingNone = "none"
 
 // Config is everything a run can change. The stand-in differs from a real
 // run only in BaseURL.
@@ -41,10 +45,13 @@ type Config struct {
 	VerifyContext string `json:"verify_context"`
 	// OnVerifyUnavailable decides what happens when the verify call can't
 	// run (limit, timeout, error): "refuse" or "send_unverified".
-	OnVerifyUnavailable string            `json:"on_verify_unavailable"`
-	Cache               CacheConfig       `json:"cache"`
-	OutDir              string            `json:"out_dir"`
-	Notes               map[string]string `json:"notes,omitempty"`
+	OnVerifyUnavailable string      `json:"on_verify_unavailable"`
+	Cache               CacheConfig `json:"cache"`
+	OutDir              string      `json:"out_dir"`
+	// DailyTokens is each model's tokens-per-day budget from the account's
+	// limits page (no header reports it). Only the pre-run projection uses it.
+	DailyTokens map[string]int    `json:"daily_tokens,omitempty"`
+	Notes       map[string]string `json:"notes,omitempty"`
 }
 
 type Models struct {
@@ -52,6 +59,7 @@ type Models struct {
 	Decide     string `json:"decide"`
 	Draft      string `json:"draft"`
 	Verify     string `json:"verify"`
+	Memory     string `json:"memory"`
 }
 
 // For returns the model a step uses.
@@ -65,6 +73,8 @@ func (m Models) For(step string) string {
 		return m.Draft
 	case StepVerify:
 		return m.Verify
+	case StepMemory:
+		return m.Memory
 	}
 	return ""
 }
@@ -107,6 +117,9 @@ var settingRe = regexp.MustCompile(`^s(\d+)-(tx|ts)-k(\d+)$`)
 // ParseSetting resolves a setting name against the index directories under
 // root (data/index/s512-o64 for s512).
 func ParseSetting(name, root string) (Setting, error) {
+	if name == SettingNone {
+		return Setting{Name: SettingNone}, nil
+	}
 	m := settingRe.FindStringSubmatch(name)
 	if m == nil {
 		return Setting{}, fmt.Errorf("retrieval setting %q: want s<size>-<tx|ts>-k<k>, e.g. s512-ts-k5", name)
@@ -184,7 +197,7 @@ func (c *Config) Validate() error {
 	if _, err := url.ParseRequestURI(c.BaseURL); err != nil {
 		bad("base_url %q is not a URL", c.BaseURL)
 	}
-	for _, s := range []string{StepUnderstand, StepDecide, StepDraft, StepVerify} {
+	for _, s := range []string{StepUnderstand, StepDecide, StepDraft, StepVerify, StepMemory} {
 		if c.Models.For(s) == "" {
 			bad("models.%s is empty", s)
 		}
@@ -192,8 +205,8 @@ func (c *Config) Validate() error {
 			bad("steps.%s.max_completion_tokens must be set", s)
 		}
 	}
-	if !settingRe.MatchString(c.RetrievalSetting) {
-		bad("retrieval_setting %q: want s<size>-<tx|ts>-k<k>", c.RetrievalSetting)
+	if !settingRe.MatchString(c.RetrievalSetting) && c.RetrievalSetting != SettingNone {
+		bad("retrieval_setting %q: want s<size>-<tx|ts>-k<k>, or none", c.RetrievalSetting)
 	}
 	if len(c.Retrieval.Command) == 0 {
 		bad("retrieval.command is empty")

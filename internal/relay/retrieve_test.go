@@ -164,6 +164,9 @@ func TestParseSetting(t *testing.T) {
 	if s, err := ParseSetting("s256-tx-k10", root); err != nil || s.Fields != "text" || s.K != 10 {
 		t.Fatalf("%+v %v", s, err)
 	}
+	if s, err := ParseSetting("none", root); err != nil || s.Name != SettingNone || s.IndexDir != "" {
+		t.Fatalf("%+v %v", s, err)
+	}
 	for _, bad := range []string{"s1024-ts-k5", "s512-ts", "512-ts-k5", "s512-xx-k5", "s512-ts-k0"} {
 		if _, err := ParseSetting(bad, root); err == nil {
 			t.Errorf("%q accepted", bad)

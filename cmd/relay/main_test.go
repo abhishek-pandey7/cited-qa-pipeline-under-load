@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,7 +97,10 @@ func TestRunEndToEndWithTheRealTool(t *testing.T) {
 
 	// The real API is refused without -allow-real, before any call.
 	var log bytes.Buffer
-	err = run(context.Background(), &log, cfgPath, "eval/questions.csv", "Q01", "eval-x", "", "", "", "", 0, false, false)
+	base := options{config: cfgPath, questions: "eval/questions.csv", ledger: filepath.Join(out, "none"), stopOnDaily: true}
+	o := base
+	o.ids, o.scenario = "Q01", "eval-x"
+	err = run(context.Background(), &log, o)
 	if err == nil || !strings.Contains(err.Error(), "-allow-real") {
 		t.Fatalf("real base_url without -allow-real: %v", err)
 	}
@@ -106,7 +110,10 @@ func TestRunEndToEndWithTheRealTool(t *testing.T) {
 
 	log.Reset()
 	out2 := filepath.Join(out, "elsewhere") // -out overrides out_dir
-	err = run(context.Background(), &log, cfgPath, "eval/questions.csv", "Q18,Q19", "eval-smoke", "", srv.URL, out2, "", 50*time.Millisecond, false, false)
+	o = base
+	o.ids, o.scenario, o.baseURL, o.out, o.cache, o.interval = "Q18,Q19", "eval-smoke", srv.URL, out2, "off", 50*time.Millisecond
+	o.settings = "s512-ts-k5,s256-ts-k5"
+	err = run(context.Background(), &log, o)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, log.String())
 	}
@@ -119,20 +126,68 @@ func TestRunEndToEndWithTheRealTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 3 {
+	// Two questions under two settings, interleaved per question. Rows are
+	// written as requests finish; arrival order is the request id's sequence.
+	if len(rows) != 5 {
 		t.Fatalf("results.csv rows: %v\n%s", rows, log.String())
 	}
-	for _, row := range rows[1:] {
-		if row[2] != "stand-in" || row[6] != "ok" || row[10] != "s512-ts-k5" || row[8] == "0" || row[9] != "160" || row[13] == "" {
-			t.Errorf("row %v\n%s", row, log.String())
+	slices.SortFunc(rows[1:], func(a, b []string) int { return strings.Compare(a[0], b[0]) })
+	for i, want := range [][2]string{{"Q18", "s512-ts-k5"}, {"Q18", "s256-ts-k5"}, {"Q19", "s512-ts-k5"}, {"Q19", "s256-ts-k5"}} {
+		row := rows[i+1]
+		if row[12] != want[0] || row[10] != want[1] || row[2] != "stand-in" || row[6] != "ok" || row[8] == "0" || row[9] != "160" || row[13] == "" {
+			t.Errorf("row %d = %v, want %v\n%s", i+1, row, want, log.String())
 		}
 	}
 	if !strings.Contains(log.String(), "Q18") || !strings.Contains(log.String(), "2410.00037v1#") {
 		t.Errorf("Q18 should cite a Moshi chunk:\n%s", log.String())
 	}
+	if !strings.Contains(log.String(), "Projected use") || !strings.Contains(log.String(), "openai/gpt-oss-120b") {
+		t.Errorf("no projection before the run:\n%s", log.String())
+	}
 	if testing.Verbose() {
 		tr, _ := os.ReadFile(filepath.Join(out2, "traces.jsonl"))
 		t.Logf("%s\nfirst request's trace:\n%s", log.String(), strings.SplitAfterN(string(tr), "\"kind\":\"request\"", 2)[0])
+	}
+
+	// -resume sends nothing when every triple is already recorded.
+	log.Reset()
+	o.resume = true
+	if err := run(context.Background(), &log, o); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "4 of 4 requests already in results.csv; 0 to send") {
+		t.Errorf("resume:\n%s", log.String())
+	}
+}
+
+// use24h counts real calls inside the window from probe logs and traces,
+// and skips cache hits.
+func TestUse24h(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	probe := filepath.Join(dir, "probe.jsonl")
+	old, recent := now.Add(-30*time.Hour), now.Add(-time.Hour)
+	lines := fmt.Sprintf(`{"model":"big","send_time":%q,"status":200,"usage":{"prompt_tokens":100,"completion_tokens":10}}
+{"model":"big","send_time":%q,"status":200,"usage":{"prompt_tokens":5000,"completion_tokens":50}}
+`, recent.Format(time.RFC3339Nano), old.Format(time.RFC3339Nano))
+	if err := os.WriteFile(probe, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runs := filepath.Join(dir, "runs", "a")
+	_ = os.MkdirAll(runs, 0o755)
+	tr := fmt.Sprintf(`{"request_id":"r1","kind":"model","step":"decide","start_ms":10,"attrs":{"model":"big","prompt_tokens":200,"completion_tokens":20}}
+{"request_id":"r1","kind":"model","step":"verify","start_ms":20,"attrs":{"model":"small","prompt_tokens":300,"completion_tokens":30,"cache_hit":true}}
+{"request_id":"r1","kind":"request","step":"request","attrs":{"arrival":%q}}
+`, recent.Format(time.RFC3339Nano))
+	if err := os.WriteFile(filepath.Join(runs, "traces.jsonl"), []byte(tr), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := use24h([]string{probe, filepath.Join(dir, "runs"), filepath.Join(dir, "missing")}, now.Add(-24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["big"] == nil || *got["big"] != (usage{calls: 2, tokens: 330}) || got["small"] != nil {
+		t.Fatalf("got big %+v small %+v", got["big"], got["small"])
 	}
 }
 

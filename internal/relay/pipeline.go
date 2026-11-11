@@ -62,7 +62,10 @@ type Result struct {
 	Problems            [][]string
 	Retrieved           []string
 	Parts               []string
+	PartsDropped        []string // parts understand wrote with numbers not in the question
 	Unverified          bool
+	DailyLimited        bool    // ended by a daily limit; a run that stops at the daily budget doesn't record it
+	UntrackedMS         float64 // time between recorded spans, itself recorded as untracked spans
 	Notes               []string
 	Error               string
 	Spans               []Span
@@ -79,7 +82,7 @@ type Pipeline struct {
 	lim     *Limiter
 	cache   *Cache
 	sem     chan struct{}
-	waiting atomic.Int64
+	waiting *atomic.Int64
 	now     func() time.Time
 	sleep   func(context.Context, time.Duration) error
 }
@@ -88,9 +91,21 @@ func NewPipeline(cfg *Config, setting Setting, client ModelClient, retr Retrieve
 	return &Pipeline{
 		cfg: cfg, setting: setting, source: cfg.Source(), client: client, retr: retr,
 		lim: NewLimiter(time.Now, SleepCtx), cache: NewCache(cfg.Cache, cfg.Source()),
-		sem: make(chan struct{}, cfg.MaxConcurrent), now: time.Now, sleep: SleepCtx,
+		sem: make(chan struct{}, cfg.MaxConcurrent), waiting: new(atomic.Int64), now: time.Now, sleep: SleepCtx,
 	}
 }
+
+// ForSetting returns a pipeline for another retrieval setting that shares
+// this one's client, limiter, worker slots and cache, so settings
+// interleaved in one run compete for the same budgets.
+func (p *Pipeline) ForSetting(s Setting, retr Retriever) *Pipeline {
+	q := *p
+	q.setting, q.retr = s, retr
+	return &q
+}
+
+// Setting is the pipeline's retrieval setting.
+func (p *Pipeline) Setting() Setting { return p.setting }
 
 // Limiter exposes the shared limiter (for reports and tests).
 func (p *Pipeline) Limiter() *Limiter { return p.lim }
@@ -114,7 +129,24 @@ func (p *Pipeline) Run(parent context.Context, id, scenario string, q Question, 
 		return rs.finish(StatusTimeout, replyTimeout, ctx.Err())
 	}
 	defer func() { <-p.sem }()
+	if p.setting.Name == SettingNone {
+		return rs.memory(ctx, q)
+	}
 	return rs.answer(ctx, q)
+}
+
+// memory answers with retrieval off, for grading.md's memory runs: one call
+// with the question and no passages, no checks, graded on the answer alone.
+func (rs *run) memory(ctx context.Context, q Question) *Result {
+	if err := rs.p.lim.DailyBlocked(rs.p.cfg.Models.For(StepMemory)); err != nil {
+		return rs.fail(err)
+	}
+	rec, err := rs.call(ctx, StepMemory, 0, memoryMessages(q.Text), false)
+	if err != nil {
+		return rs.fail(err)
+	}
+	rs.res.Decision = "memory"
+	return rs.finish(StatusOK, strings.TrimSpace(rec.Content), nil)
 }
 
 func (rs *run) admit(ctx context.Context) bool {
@@ -241,6 +273,12 @@ func (rs *run) understand(ctx context.Context, question string) understanding {
 	if err := parseJSON(rec.Content, &u); err != nil {
 		rs.res.Notes = append(rs.res.Notes, "understand reply unreadable: "+err.Error())
 		return understanding{}
+	}
+	var dropped []string
+	u.Parts, dropped = GuardParts(u.Parts, question)
+	if len(dropped) > 0 {
+		rs.res.PartsDropped = dropped
+		rs.res.Notes = append(rs.res.Notes, fmt.Sprintf("understand: dropped %d part(s) holding a number the question doesn't", len(dropped)))
 	}
 	return u
 }
@@ -529,6 +567,9 @@ func modelAttrs(rec *groq.Record, req groq.Request, class string) map[string]any
 		"timeouts_ms":   []int64{first.Milliseconds(), stall.Milliseconds(), total.Milliseconds()},
 		"finish_reason": rec.FinishReason, "end_ms": rec.EndMS, "content": rec.Content,
 	}
+	if req.Label == StepDecide || req.Label == StepVerify {
+		m["reasoning"] = rec.Reasoning // why it answered, refused or failed a draft
+	}
 	for k, v := range map[string]*float64{"headers_ms": rec.HeadersMS, "first_reasoning_ms": rec.FirstReasoningMS, "first_content_ms": rec.FirstContentMS} {
 		if v != nil {
 			m[k] = *v
@@ -590,6 +631,9 @@ func limiterAttrs(model string, g *Grant, err error) map[string]any {
 // ------------------------------------------------------------------ the reply
 
 func (rs *run) fail(err error) *Result {
+	var daily *DailyBudgetError
+	var call *CallError
+	rs.res.DailyLimited = errors.As(err, &daily) || (errors.As(err, &call) && call.Class == classDaily)
 	status, reply := statusFor(err)
 	return rs.finish(status, reply, err)
 }
@@ -649,15 +693,14 @@ func (rs *run) finishAnswer(draft string, retrieved map[string]Chunk) *Result {
 // its first token and its end are the same moment.
 func (rs *run) finish(status, reply string, err error) *Result {
 	sp := rs.tr.start(KindLocal, "reply")
-	first := rs.p.now()
 	rs.res.Reply, rs.res.Status = reply, status
 	if err != nil {
 		rs.res.Error = redact(err.Error())
 	}
-	end := rs.p.now()
-	sp.end(map[string]any{"status": status, "reply_chars": len(reply)})
-	rs.res.FirstTokenMS = msBetween(rs.tr.arrival, first)
-	rs.res.TotalMS = msBetween(rs.tr.arrival, end)
+	s := sp.end(map[string]any{"status": status, "reply_chars": len(reply)})
+	rs.res.FirstTokenMS = s.StartMS
+	rs.res.TotalMS = s.StartMS + s.DurMS
+	rs.res.UntrackedMS = float64(rs.tr.untracked.Microseconds()) / 1000
 	rs.res.Spans = rs.tr.spans
 	return rs.res
 }

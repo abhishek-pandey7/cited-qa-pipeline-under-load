@@ -174,6 +174,35 @@ func CheckDraft(draft, question string, retrieved map[string]Chunk) []string {
 	return slices.Compact(problems)
 }
 
+// GuardParts drops every part that holds a number the question doesn't.
+// The understand step rephrases the question; it must not answer it, and
+// a number it adds can only come from memory (Q01's parts were ["4000"]).
+// Numbers compare as in CheckDraft: "4,000" = "4000", trailing zeros dropped.
+func GuardParts(parts []string, question string) (kept, dropped []string) {
+	inQuestion := map[string]bool{}
+	for _, n := range Numbers(question) {
+		inQuestion[n] = true
+	}
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p == "" {
+			continue
+		}
+		ok := true
+		for _, n := range Numbers(p) {
+			if !inQuestion[n] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			kept = append(kept, p)
+		} else {
+			dropped = append(dropped, p)
+		}
+	}
+	return kept, dropped
+}
+
 func clip(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > n {

@@ -22,6 +22,29 @@ func TestNumbersNormalise(t *testing.T) {
 	}
 }
 
+func TestGuardPartsDropsNumbersNotInTheQuestion(t *testing.T) {
+	q := "What 5-shot MMLU score does Helium get in Table 2, and what does Moshi get in Table 7?"
+	kept, dropped := GuardParts([]string{
+		"5-shot MMLU score of Helium in Table 2", // 5 and 2 are in the question
+		"Moshi's score in Table 7",
+		"54.3",                       // the answer, from memory
+		"Helium scores 54.3 on MMLU", // an answer inside a rephrasing
+		"  ",
+	}, q)
+	if !slices.Equal(kept, []string{"5-shot MMLU score of Helium in Table 2", "Moshi's score in Table 7"}) ||
+		!slices.Equal(dropped, []string{"54.3", "Helium scores 54.3 on MMLU"}) {
+		t.Fatalf("kept %q dropped %q", kept, dropped)
+	}
+	// Q01's understand reply in the smoke run.
+	if kept, dropped := GuardParts([]string{"4000"}, "how many warmup steps (warmup_steps) are used?"); kept != nil || len(dropped) != 1 {
+		t.Fatalf("kept %q dropped %q", kept, dropped)
+	}
+	// The same number written another way still counts as the question's.
+	if kept, _ := GuardParts([]string{"the 4000-step warmup"}, "Is the warmup 4,000 steps?"); len(kept) != 1 {
+		t.Fatalf("4000 vs 4,000: kept %q", kept)
+	}
+}
+
 func TestCitations(t *testing.T) {
 	got := Citations("A [1706.03762v7#0033]. B [1706.03762v7#0030; 2410.00037v1#0014] and [spans: EN-DE] again [1706.03762v7#0033].")
 	want := []string{"1706.03762v7#0033", "1706.03762v7#0030", "2410.00037v1#0014"}

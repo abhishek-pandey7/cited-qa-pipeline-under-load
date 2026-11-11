@@ -159,7 +159,7 @@ func (d Derived) Report(w io.Writer, source string, cfg *Config) {
 		return
 	}
 	fmt.Fprintln(w, "\nPer-call total timeout = first_token_ms + max_completion_tokens / decode_tokens_per_s, using the config's values:")
-	for _, s := range []string{StepUnderstand, StepDecide, StepDraft, StepVerify} {
+	for _, s := range []string{StepUnderstand, StepDecide, StepDraft, StepVerify, StepMemory} {
 		_, _, total := cfg.CallTimeouts(s)
 		fmt.Fprintf(w, "  %-10s %-22s max_completion_tokens %5d -> %6d ms\n", s, cfg.Models.For(s), cfg.Steps[s].MaxCompletionTokens, total.Milliseconds())
 	}

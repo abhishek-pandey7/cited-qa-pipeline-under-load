@@ -90,7 +90,7 @@ func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	step := ""
-	for _, s := range []string{StepUnderstand, StepDecide, StepDraft, StepVerify} {
+	for _, s := range []string{StepUnderstand, StepDecide, StepDraft, StepVerify, StepMemory} {
 		if strings.HasPrefix(body.Messages[0].Content, "You are the "+s+" step") {
 			step = s
 		}
@@ -205,6 +205,8 @@ func happy(c fakeCall) fakeReply {
 		return fakeReply{Content: goodDraft}
 	case StepVerify:
 		return fakeReply{Content: verifyPass}
+	case StepMemory:
+		return fakeReply{Content: "The schedule uses 4000 warmup steps."}
 	}
 	return fakeReply{Status: 400, Body: `{"error":{"message":"unknown step"}}`}
 }
@@ -253,7 +255,7 @@ type harness struct {
 func testConfig(baseURL, dir string) *Config {
 	cfg := &Config{
 		BaseURL: baseURL, KeyEnv: "RELAY_TEST_KEY",
-		Models:           Models{Understand: "openai/gpt-oss-20b", Decide: "openai/gpt-oss-120b", Draft: "openai/gpt-oss-120b", Verify: "openai/gpt-oss-20b"},
+		Models:           Models{Understand: "openai/gpt-oss-20b", Decide: "openai/gpt-oss-120b", Draft: "openai/gpt-oss-120b", Verify: "openai/gpt-oss-20b", Memory: "openai/gpt-oss-120b"},
 		RetrievalSetting: "s512-ts-k5",
 		Retrieval:        RetrievalConfig{Command: []string{"unused"}, IndexRoot: dir, TimeoutMS: 1000, MaxAttempts: 2},
 		DeadlineMS:       10_000,
@@ -261,6 +263,7 @@ func testConfig(baseURL, dir string) *Config {
 		Steps: map[string]StepConfig{
 			StepUnderstand: {MaxCompletionTokens: 64, ReasoningEffort: "low"}, StepDecide: {MaxCompletionTokens: 64, ReasoningEffort: "low"},
 			StepDraft: {MaxCompletionTokens: 64, ReasoningEffort: "low"}, StepVerify: {MaxCompletionTokens: 64, ReasoningEffort: "low"},
+			StepMemory: {MaxCompletionTokens: 64, ReasoningEffort: "low"},
 		},
 		MaxConcurrent: 4, MaxAttempts: 3, CheckRounds: 2, VerifyContext: "cited", OnVerifyUnavailable: "refuse",
 		Cache: CacheConfig{Mode: "off", Dir: filepath.Join(dir, "cache")}, OutDir: filepath.Join(dir, "runs"),
@@ -292,6 +295,9 @@ func newHarness(t *testing.T, reply func(fakeCall) fakeReply, edit func(*Config)
 	}
 	retr := &fakeRetriever{chunks: testChunks}
 	setting := Setting{Name: cfg.RetrievalSetting, Size: 512, Fields: "title_section", K: 5}
+	if cfg.RetrievalSetting == SettingNone {
+		setting = Setting{Name: SettingNone}
+	}
 	p := NewPipeline(cfg, setting, groq.NewClient(srv.URL, testKey), retr)
 	out, err := OpenOutputs(cfg.OutDir)
 	if err != nil {
@@ -330,8 +336,10 @@ func (h *harness) spans(r *Result, kind, step string) []Span {
 	return out
 }
 
-// checkSpansAddUp is the trace invariant: for every request, the spans in
-// traces.jsonl add up to the request line's total_ms within 5 ms.
+// checkSpansAddUp is the trace invariant, checked on traces.jsonl after
+// every test: spans are contiguous (each starts where the one before ended,
+// the first at arrival) and add up to the request line's total_ms. Untracked
+// time is reported here; TestUntrackedTimeIsSmall holds it to 5 ms.
 func checkSpansAddUp(t *testing.T, path string) {
 	t.Helper()
 	f, err := os.Open(path)
@@ -339,7 +347,8 @@ func checkSpansAddUp(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	sums, totals := map[string]float64{}, map[string]float64{}
+	spans := map[string][]Span{}
+	totals := map[string]float64{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
 	for sc.Scan() {
@@ -351,24 +360,49 @@ func checkSpansAddUp(t *testing.T, path string) {
 			totals[s.RequestID] = s.Attrs["total_ms"].(float64)
 			continue
 		}
-		sums[s.RequestID] += s.DurMS
+		spans[s.RequestID] = append(spans[s.RequestID], s)
 	}
 	if err := sc.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if len(totals) == 0 {
-		return
-	}
 	for id, total := range totals {
-		if d := math.Abs(sums[id] - total); d > 5 {
-			t.Errorf("%s: spans add up to %.3f ms but total_ms is %.3f (off by %.3f ms)", id, sums[id], total, d)
+		ss := spans[id]
+		sum, untracked, at := 0.0, 0.0, 0.0
+		for _, s := range ss {
+			// Start and duration are each truncated to the microsecond.
+			if math.Abs(s.StartMS-at) > 0.002 {
+				t.Errorf("%s: span %d (%s %s) starts at %.3f ms, but the one before ended at %.3f", id, s.Seq, s.Kind, s.Step, s.StartMS, at)
+			}
+			at = s.StartMS + s.DurMS
+			sum += s.DurMS
+			if s.Step == StepUntracked {
+				untracked += s.DurMS
+			}
 		}
+		if d := math.Abs(sum - total); d > 0.001*float64(len(ss))+0.001 {
+			t.Errorf("%s: spans add up to %.3f ms but total_ms is %.3f", id, sum, total)
+		}
+		t.Logf("%s: %.3f ms untracked of %.1f ms%s", id, untracked, total, untrackedWhere(ss))
 	}
-	for id := range sums {
+	for id := range spans {
 		if _, ok := totals[id]; !ok {
 			t.Errorf("%s has spans but no request line", id)
 		}
 	}
+}
+
+// untrackedWhere names the untracked spans of 0.5 ms or more by their neighbours.
+func untrackedWhere(ss []Span) string {
+	var where []string
+	for i, s := range ss {
+		if s.Step == StepUntracked && s.DurMS >= 0.5 && i > 0 && i+1 < len(ss) {
+			where = append(where, fmt.Sprintf("%.3f ms after %s/%s, before %s/%s", s.DurMS, ss[i-1].Kind, ss[i-1].Step, ss[i+1].Kind, ss[i+1].Step))
+		}
+	}
+	if len(where) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(where, "; ") + ")"
 }
 
 func checkNoKey(t *testing.T, dir string) {

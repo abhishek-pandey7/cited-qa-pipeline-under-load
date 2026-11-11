@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -37,7 +38,7 @@ func TestAnswerPath(t *testing.T) {
 	// Nothing is released before verify ends: the first token the person
 	// sees comes after the verify call, and the whole reply goes at once.
 	v := h.spans(r, KindModel, StepVerify)[0]
-	if r.FirstTokenMS < v.StartMS+v.DurMS || r.TotalMS-r.FirstTokenMS > 1 {
+	if r.FirstTokenMS+0.002 < v.StartMS+v.DurMS || r.TotalMS-r.FirstTokenMS > 1 {
 		t.Errorf("first token %.3f ms, verify ends %.3f ms, total %.3f ms", r.FirstTokenMS, v.StartMS+v.DurMS, r.TotalMS)
 	}
 	d := h.spans(r, KindModel, StepDraft)[0]
@@ -56,11 +57,164 @@ func TestAnswerPath(t *testing.T) {
 		t.Errorf("results row %v", row)
 	}
 	// The draft's first token comes before verify; the person's after it.
-	if r.DraftFirstTokenMS == nil || *r.DraftFirstTokenMS > v.StartMS || row[13] == "" {
+	// first_content_ms is rounded to 0.01 ms, and the draft's first content
+	// lands microseconds before verify starts, so allow that rounding.
+	if r.DraftFirstTokenMS == nil || *r.DraftFirstTokenMS > v.StartMS+0.01 || row[13] == "" {
 		t.Errorf("draft_first_token_ms %v (verify starts %.3f), column %q", r.DraftFirstTokenMS, v.StartMS, row[13])
 	}
 	if _, err := time.Parse("2006-01-02T15:04:05.000Z07:00", row[3]); err != nil {
 		t.Errorf("start_time %q: %v", row[3], err)
+	}
+}
+
+// The understand step must not answer: a part holding a number the question
+// doesn't is dropped before decide sees it (Q01's smoke-run parts were ["4000"]).
+func TestUnderstandPartsFromMemoryAreDropped(t *testing.T) {
+	leaky := `{"paper": "1706.03762v7", "parts": ["4000", "number of warmup steps"], "search_terms": []}`
+	h := newHarness(t, with(happy, StepUnderstand, 0, fakeReply{Content: leaky}), nil)
+	r := h.ask(testQuestion)
+	if r.Status != StatusOK || !slices.Equal(r.Parts, []string{"number of warmup steps"}) || !slices.Equal(r.PartsDropped, []string{"4000"}) {
+		t.Fatalf("status %s parts %q dropped %q", r.Status, r.Parts, r.PartsDropped)
+	}
+	if decide := h.llm.lastUser(StepDecide); strings.Contains(decide, "- 4000") || !strings.Contains(decide, "- number of warmup steps") {
+		t.Fatalf("decide prompt parts:\n%s", decide)
+	}
+
+	// Every part dropped: the question itself is the only part.
+	h2 := newHarness(t, with(happy, StepUnderstand, 0, fakeReply{Content: `{"paper": null, "parts": ["4000"], "search_terms": []}`}), nil)
+	if r := h2.ask(testQuestion); !slices.Equal(r.Parts, []string{testQuestion}) {
+		t.Fatalf("parts %q", r.Parts)
+	}
+}
+
+// Both rules from the smoke run are in the prompts.
+func TestPromptRules(t *testing.T) {
+	if !strings.Contains(decideSystem, "even if the question names a table, figure or section that is not among the passages") {
+		t.Error("decide prompt lacks the rule for a value stated outside the named table")
+	}
+	if !strings.Contains(understandSystem, "Never put a value, number or name into a part that the question does not contain") {
+		t.Error("understand prompt lacks the no-answer rule")
+	}
+}
+
+// Retrieval off (grading.md's memory runs): one 120b call with the question
+// and no passages; no tool run, no checks.
+func TestRetrievalOffIsOneCall(t *testing.T) {
+	h := newHarness(t, happy, func(c *Config) { c.RetrievalSetting = SettingNone })
+	r := h.ask(testQuestion)
+	if r.Status != StatusOK || r.Reply != "The schedule uses 4000 warmup steps." || r.Decision != "memory" {
+		t.Fatalf("status %s decision %s reply %q (%s)", r.Status, r.Decision, r.Reply, r.Error)
+	}
+	if h.llm.count("") != 1 || h.llm.count(StepMemory) != 1 || h.retr.calls != 0 || len(h.spans(r, KindTool, "")) != 0 {
+		t.Fatalf("%d calls (%d memory), %d tool runs", h.llm.count(""), h.llm.count(StepMemory), h.retr.calls)
+	}
+	m := h.spans(r, KindModel, StepMemory)
+	if len(m) != 1 || m[0].Attrs["model"] != "openai/gpt-oss-120b" {
+		t.Fatalf("memory span %+v", m)
+	}
+	if u := h.llm.lastUser(StepMemory); u != "Question: "+testQuestion {
+		t.Fatalf("the memory call got more than the question: %q", u)
+	}
+	row := readResults(t, h.dir)[1]
+	if row[10] != SettingNone || row[11] != "" || row[13] != "" {
+		t.Fatalf("results row %v", row)
+	}
+}
+
+// A gap between steps that no span covers shows up as an untracked span of
+// its own, between the spans it separates.
+func TestGapsBecomeUntrackedSpans(t *testing.T) {
+	tr := &trace{id: "x", arrival: time.Now(), now: time.Now}
+	tr.start(KindLocal, "a").end(nil)
+	time.Sleep(3 * time.Millisecond) // work outside any span
+	tr.start(KindLocal, "b").end(nil)
+	if len(tr.spans) != 3 || tr.spans[1].Step != StepUntracked || tr.spans[1].DurMS < 3 {
+		t.Fatalf("spans %+v", tr.spans)
+	}
+	for i := 1; i < len(tr.spans); i++ {
+		if prev := tr.spans[i-1]; math.Abs(tr.spans[i].StartMS-(prev.StartMS+prev.DurMS)) > 0.002 {
+			t.Fatalf("span %d starts at %.3f, previous ended at %.3f", i+1, tr.spans[i].StartMS, prev.StartMS+prev.DurMS)
+		}
+	}
+}
+
+// decide's and verify's reasoning is kept in the trace, the others' isn't.
+func TestReasoningKeptForDecideAndVerify(t *testing.T) {
+	h := newHarness(t, happy, nil)
+	r := h.ask(testQuestion)
+	for step, want := range map[string]bool{StepUnderstand: false, StepDecide: true, StepDraft: false, StepVerify: true} {
+		m := h.spans(r, KindModel, step)[0]
+		if got := m.Attrs["reasoning"] == "Checking the passages."; got != want {
+			t.Errorf("%s span keeps reasoning: %v, want %v", step, got, want)
+		}
+	}
+}
+
+// A batch that hits a daily limit stops: nothing more is sent, and the
+// requests the limit cut short are not recorded, so -resume sends them again.
+// Requests already queued when the limit hits fail fast on the blocked
+// model and are not recorded either.
+func TestBatchStopsAtTheDailyLimit(t *testing.T) {
+	daily := func(c fakeCall) fakeReply {
+		if c.Step == StepDecide && strings.Contains(c.User, "DAILY") {
+			return fakeReply{Status: 429, Body: dailyTPDBody, Header: map[string]string{"retry-after": "600"}}
+		}
+		return happy(c)
+	}
+	h := newHarness(t, daily, func(c *Config) { c.MaxConcurrent = 1 })
+	other := h.p.ForSetting(Setting{Name: "s256-ts-k5", Size: 256, Fields: "title_section", K: 5}, h.retr)
+	var jobs []Job
+	for i, q := range []string{testQuestion, testQuestion, testQuestion + " DAILY", testQuestion, testQuestion, testQuestion} {
+		p := h.p
+		if i%2 == 1 {
+			p = other
+		}
+		jobs = append(jobs, Job{Question: Question{ID: fmt.Sprintf("Q%02d", i+1), Text: q}, Pipeline: p, Scenario: "eval-steady"})
+	}
+	results, rep, err := (&Batch{Out: h.out, Interval: 250 * time.Millisecond, StopOnDaily: true}).RunJobs(context.Background(), jobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Q01 and Q02 finish before the limit; Q03 hits it; Q04 may already be
+	// sent if Q03 was slow; Q05 and Q06 (500 ms or more later) are never sent.
+	if rep.Recorded != 2 || rep.Unrecorded < 1 || rep.NotSent < 2 || rep.Sent+rep.NotSent != 6 || !strings.Contains(rep.StoppedBy, "daily_limit") {
+		t.Fatalf("report %+v", rep)
+	}
+	for _, r := range results {
+		if r != nil && r.QuestionID >= "Q03" && !r.DailyLimited {
+			t.Fatalf("%s ran after the limit and was not marked: %s", r.QuestionID, r.Status)
+		}
+	}
+	rows := readResults(t, h.dir)
+	if len(rows) != 3 || rows[1][12] != "Q01" || rows[2][12] != "Q02" || rows[1][10] == rows[2][10] {
+		t.Fatalf("recorded rows %v: want Q01 and Q02, under two settings", rows[1:])
+	}
+}
+
+// The 5 ms limit on untracked time, checked on the median of repeated single
+// requests on each path. Work that no span covers adds its time to every
+// request; a runtime or OS pause lands in one request at random (with this
+// package running alone, about one request in a hundred showed an 8 ms gap
+// between the check and the next limiter span, code that takes microseconds).
+// One sample can't tell the two apart; the median of several can.
+func TestUntrackedTimeIsSmall(t *testing.T) {
+	paths := map[string]func(fakeCall) fakeReply{
+		"answer":  happy,
+		"redraft": with(happy, StepDraft, 0, fakeReply{Content: "The schedule uses warmup_steps = 4096 [1706.03762v7#0025]."}),
+		"refuse":  with(happy, StepDecide, 0, fakeReply{Content: decideRefuse}),
+		"413":     with(happy, StepDraft, 0, fakeReply{Status: 413, Body: tooLargeBody}),
+	}
+	for name, reply := range paths {
+		h := newHarness(t, reply, nil)
+		var u []float64
+		for range 7 {
+			u = append(u, h.ask(testQuestion).UntrackedMS)
+		}
+		slices.Sort(u)
+		t.Logf("%s: untracked ms %v", name, u)
+		if med := u[len(u)/2]; med >= 5 {
+			t.Errorf("%s: median untracked %.3f ms over %d requests (limit 5 ms)", name, med, len(u))
+		}
 	}
 }
 
@@ -343,7 +497,9 @@ func TestSpansAddUpToTotal(t *testing.T) {
 		for _, s := range r.Spans {
 			sum += s.DurMS
 		}
-		if math.Abs(sum-r.TotalMS) > 5 {
+		// Contiguous spans add up to the total by construction; whatever no
+		// step accounts for is in untracked spans, reported by the harness.
+		if math.Abs(sum-r.TotalMS) > 0.001*float64(len(r.Spans))+0.001 {
 			t.Errorf("%s: spans %.3f ms, total %.3f ms", r.RequestID, sum, r.TotalMS)
 		}
 	}
