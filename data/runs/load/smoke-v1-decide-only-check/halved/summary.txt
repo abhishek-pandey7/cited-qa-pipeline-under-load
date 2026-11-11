@@ -1,0 +1,3 @@
+halved: 10 requests: ok 7, rate_limited 3; degraded 3, dropped 3, budget replies 0, retries 1, replay misses 0
+    total_ms p50 17817 p95 26325 (ok only: p50 15143 p95 26325); max send lag 1.4 ms, max untracked 0.7 ms
+    stand-in rejections: map[429 TPM:1]

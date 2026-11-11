@@ -164,14 +164,18 @@ func serve(ctx context.Context, out io.Writer, cfg *standin.Config, addr string)
 	if err != nil {
 		return err
 	}
-	srv := standin.New(cfg, replay, standin.NewLengthPool(obs))
+	traces, err := standin.LoadTraceReplay(cfg.ReplayTraces)
+	if err != nil {
+		return err
+	}
+	srv := standin.New(cfg, replay, standin.NewLengthPool(obs)).WithTraces(traces)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	fmt.Fprintf(out, "Stand-in on http://%s/openai/v1 (%d recorded replies, limits %v x%.2f, daily spent %.0f%%, time scale %.2f).\n",
-		ln.Addr(), len(replay), cfg.LimitsEnabled, cfg.LimitScale, 100*cfg.DailySpent, cfg.TimeScale)
+	fmt.Fprintf(out, "Stand-in on http://%s/openai/v1 (%d recorded calls by replay key, %d by CacheKey; limits %v x%.2f, daily spent %.0f%%, time scale %.2f).\n",
+		ln.Addr(), len(traces), len(replay), cfg.LimitsEnabled, cfg.LimitScale, 100*cfg.DailySpent, cfg.TimeScale)
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

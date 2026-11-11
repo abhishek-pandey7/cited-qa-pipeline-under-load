@@ -1,0 +1,19 @@
+{
+  "faults": {
+    "drop": 1,
+    "error_503": 3
+  },
+  "limits": {},
+  "replay_by_source": {
+    "trace": 23
+  },
+  "replay_hits": 23,
+  "replay_misses": 0,
+  "requests": 23,
+  "status": {
+    "200": 20,
+    "503": 3
+  },
+  "streams_completed": 19,
+  "streams_started": 20
+}

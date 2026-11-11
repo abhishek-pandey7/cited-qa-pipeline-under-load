@@ -1,0 +1,11 @@
+request_id,scenario,source,start_time,first_token_ms,total_ms,status,retries,tokens_in,tokens_out,retrieval_setting,answer_grade,question_id,draft_first_token_ms,degraded
+overload-faults-noretries-20261111T183802-001,overload-faults-noretries,stand-in,2026-11-11T18:38:02.703Z,1544.6,1544.6,error,0,2115,178,s512-ts-k5,not_graded,Q01,,false
+overload-faults-noretries-20261111T183802-002,overload-faults-noretries,stand-in,2026-11-11T18:38:11.455Z,2923.4,2923.4,ok,0,4604,326,s512-ts-k5,not_graded,Q02,2402.6,false
+overload-faults-noretries-20261111T183802-003,overload-faults-noretries,stand-in,2026-11-11T18:38:20.207Z,3792.9,3792.9,ok,0,5129,447,s512-ts-k5,not_graded,Q03,2833.9,false
+overload-faults-noretries-20261111T183802-004,overload-faults-noretries,stand-in,2026-11-11T18:38:28.959Z,12408.3,12408.3,timeout,0,3149,278,s512-ts-k5,not_graded,Q04,,false
+overload-faults-noretries-20261111T183802-005,overload-faults-noretries,stand-in,2026-11-11T18:38:37.711Z,8024.8,8024.8,timeout,0,347,75,s256-ts-k5,not_graded,Q05,,true
+overload-faults-noretries-20261111T183802-007,overload-faults-noretries,stand-in,2026-11-11T18:38:55.215Z,5603.4,5603.4,timeout,0,357,181,s256-ts-k5,not_graded,Q07,,true
+overload-faults-noretries-20261111T183802-006,overload-faults-noretries,stand-in,2026-11-11T18:38:46.463Z,14928.2,14928.2,ok,0,7624,716,s512-ts-k5,not_graded,Q06,14436.0,false
+overload-faults-noretries-20261111T183802-008,overload-faults-noretries,stand-in,2026-11-11T18:39:03.967Z,1024.2,1024.2,rate_limited,0,349,99,s512-ts-k5,not_graded,Q08,,false
+overload-faults-noretries-20261111T183802-009,overload-faults-noretries,stand-in,2026-11-11T18:39:12.719Z,6800.2,6800.2,timeout,0,0,0,s256-ts-k5,not_graded,Q09,,true
+overload-faults-noretries-20261111T183802-010,overload-faults-noretries,stand-in,2026-11-11T18:39:21.471Z,18250.7,18250.7,ok,0,7037,536,s512-ts-k5,not_graded,Q10,17602.5,false

@@ -1,0 +1,49 @@
+Capacity at s512-ts-k5: 2.29 requests/min, bound by openai/gpt-oss-120b tokens per minute: 8000 / 3501 tokens a request (mean over 20 real requests).
+  openai/gpt-oss-120b: 3501 tokens and 1.85 calls a request
+  openai/gpt-oss-20b: 2395 tokens and 1.85 calls a request
+
+Smoke plans (the first 10 arrivals of each), all at s512-ts-k5, stand-in only, open-loop:
+  steady                       10 requests over    5.6 min, offered 1.60/min against capacity 2.29/min, patience 5-30 s
+    expect: 0.70x capacity: almost all answered at s512-ts-k5, short limiter waits when long requests cluster, no drops
+  burst                        10 requests over    2.2 min, offered 4.09/min against capacity 2.29/min, patience 5-30 s
+    expect: base 0.44x capacity is answered; each burst of 10 arrives at 30/min (13x): the 8,000-token bucket takes about 2, refill about 1 more within the deadline, some degrade to the fallback, the rest are dropped with a try-again reply
+  overload                     10 requests over    1.3 min, offered 6.86/min against capacity 2.29/min, patience 5-30 s
+    expect: 3.0x capacity: about 33% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once
+  halved                       10 requests over    5.6 min, offered 1.60/min against capacity 1.14/min, limits x0.50, patience 5-30 s
+    expect: 1.4x capacity: about 71% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once
+  daily                        10 requests over    5.6 min, offered 1.60/min against capacity 2.29/min, daily budget 91.2% spent at start (5 requests' worth left), patience 5-30 s
+    expect: about the first 5 answered; then the daily 429, and every later request gets the budget reply with no model call
+  overload-faults-retries      10 requests over    1.3 min, offered 6.86/min against capacity 2.29/min, patience 5-30 s
+    expect: 3.0x capacity: about 33% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once; faults: 10% 503s, 5% streams dropped after 5 chunks, retries true
+  overload-faults-noretries    10 requests over    1.3 min, offered 6.86/min against capacity 2.29/min, patience 5-30 s
+    expect: 3.0x capacity: about 33% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once; faults: 10% 503s, 5% streams dropped after 5 chunks, retries false
+
+Running 7 scenario(s) in parallel...
+
+overload: 10 requests: given_up 2, ok 5, rate_limited 3; degraded 3, dropped 3, budget replies 0, given up 2, retries 1, replay misses 0
+    total_ms p50 2759 p95 25290 p99 25290 (ok only: p50 3369 p95 25290); peak in flight 3; ran 1.6 min; max send lag 0.9 ms, max untracked 2.0 ms
+    tokens 32754 (3275 per request, 6551 per ok answer); on requests whose person left: 6036 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed
+    stand-in rejections: map[429 TPM:1]
+overload-faults-noretries: 10 requests: error 4, given_up 2, ok 2, rate_limited 2; degraded 3, dropped 2, budget replies 0, given up 2, retries 0, replay misses 0
+    total_ms p50 4612 p95 24485 p99 24485 (ok only: p50 4612 p95 12259); peak in flight 2; ran 1.6 min; max send lag 0.8 ms, max untracked 0.7 ms
+    tokens 24464 (2446 per request, 12232 per ok answer); on requests whose person left: 2748 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed
+    stand-in faults: map[drop:1 error_503:4]
+overload-faults-retries: 10 requests: given_up 3, ok 3, rate_limited 4; degraded 1, dropped 4, budget replies 0, given up 3, retries 5, replay misses 0
+    total_ms p50 3405 p95 23934 p99 23934 (ok only: p50 5040 p95 23934); peak in flight 2; ran 1.7 min; max send lag 0.9 ms, max untracked 0.8 ms
+    tokens 30071 (3007 per request, 10024 per ok answer); on requests whose person left: 10424 reported + about 2119 cut mid-call; stand-in charged 2398 on streams the client closed
+    stand-in rejections: map[429 TPM:1]
+    stand-in faults: map[drop:1 error_503:3]
+burst: 10 requests: given_up 2, ok 3, rate_limited 5; degraded 1, dropped 5, budget replies 0, given up 2, retries 0, replay misses 0
+    total_ms p50 1160 p95 22780 p99 22780 (ok only: p50 3667 p95 3899); peak in flight 3; ran 2.4 min; max send lag 0.8 ms, max untracked 0.9 ms
+    tokens 21323 (2132 per request, 7108 per ok answer); on requests whose person left: 3965 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed
+daily: 10 requests: ok 5, rate_limited 5; degraded 0, dropped 0, budget replies 5, given up 0, retries 0, replay misses 0
+    total_ms p50 746 p95 3480 p99 3480 (ok only: p50 3146 p95 3480); peak in flight 1; ran 5.6 min; max send lag 0.7 ms, max untracked 1.1 ms
+    tokens 29194 (2919 per request, 5839 per ok answer); on requests whose person left: 0 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed
+    stand-in rejections: map[429 TPD:1]
+    budget reply: "The assistant has used up today's model budget, so it can't look this up in the papers right now. It will be able to answer again in about 5 minutes (after 15:45 UTC)."
+steady: 10 requests: ok 10; degraded 0, dropped 0, budget replies 0, given up 0, retries 0, replay misses 0
+    total_ms p50 2931 p95 3818 p99 3818 (ok only: p50 2931 p95 3818); peak in flight 1; ran 5.7 min; max send lag 0.6 ms, max untracked 4.0 ms
+    tokens 63638 (6364 per request, 6364 per ok answer); on requests whose person left: 0 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed
+halved: 10 requests: given_up 3, ok 7; degraded 5, dropped 0, budget replies 0, given up 3, retries 0, replay misses 0
+    total_ms p50 5944 p95 15245 p99 15245 (ok only: p50 5136 p95 15245); peak in flight 1; ran 5.8 min; max send lag 1.6 ms, max untracked 1.2 ms
+    tokens 41447 (4145 per request, 5921 per ok answer); on requests whose person left: 9058 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed

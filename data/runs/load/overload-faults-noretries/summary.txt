@@ -1,0 +1,5 @@
+overload-faults-noretries (daily limit on): 100 requests: error 7, given_up 29, ok 28, rate_limited 36; degraded 40, dropped 36, budget replies 0, given up 29, retries 0, replay misses 0
+    total_ms p50 5737 p95 23276 p99 27933 (ok only: p50 10438 p95 26614); peak in flight 3; ran 14.6 min; max send lag 10.3 ms, max untracked 5.2 ms
+    tokens 200050 (2000 per request, 7145 per ok answer); on requests whose person left: 48416 reported + about 852 cut mid-call; stand-in charged 751 on streams the client closed
+    memory while it ran (runner, all scenarios running then): peak heap 31.3 MB, sys 55.7 MB; least free system memory 929 MB; up to 2 retrieval processes
+    stand-in faults: map[drop:4 error_503:12]

@@ -1,0 +1,29 @@
+{
+  "setting": "s512-ts-k5",
+  "capacity_from": ["data/runs/traces.jsonl"],
+  "tpm_model": "openai/gpt-oss-120b",
+  "patience_s": [5, 30],
+  "scenarios": [
+    {"name": "steady", "n": 100, "rate_x_capacity": 0.7, "daily_limit": false, "seed": 11},
+    {"name": "burst", "n": 100, "burst": {"base_interval_s": 60, "at_min": [2, 17, 32, 47], "size": 10, "gap_s": 2}, "daily_limit": false, "seed": 12},
+    {"name": "overload", "n": 100, "rate_x_capacity": 3, "seed": 13},
+    {"name": "halved", "n": 100, "rate_x_capacity": 0.7, "limit_scale": 0.5, "daily_limit": false, "seed": 11},
+    {"name": "daily", "n": 100, "rate_x_capacity": 0.7, "daily_budget_requests": 50, "seed": 15},
+    {"name": "overload-faults-retries", "n": 100, "rate_x_capacity": 3, "retries": true, "seed": 16,
+     "faults": {"error_rate": 0.1, "error_status": 503, "drop_rate": 0.05, "drop_after_chunks": 5}},
+    {"name": "overload-faults-noretries", "n": 100, "rate_x_capacity": 3, "retries": false, "seed": 16,
+     "faults": {"error_rate": 0.1, "error_status": 503, "drop_rate": 0.05, "drop_after_chunks": 5}}
+  ],
+  "notes": {
+    "capacity": "Requests per minute the limits allow at s512-ts-k5: each model's per-minute limits divided by its mean use per request over the real eval requests at that setting (data/runs/traces.jsonl). 120b's tokens per minute bind: 8,000 / about 3,501 tokens a request = about 2.29 requests a minute. 20b allows about 3.34, requests per minute about 16.",
+    "daily_limit": "false turns the stand-in's daily budgets (RPD and TPD) off for that scenario, so it measures the per-minute limits alone. Off in steady, burst and halved; on in daily (its subject), overload and the retry pair. With it on, 120b's 200,000 tokens a day last about 57 requests at about 3,501 tokens each: steady, at 1.6 a minute, would get the budget reply from about request 58, some 36 minutes in (attempt 1 hit it at request 059).",
+    "steady": "Below capacity: evenly spaced at 0.7x. Daily limit off.",
+    "burst": "A steady base of one request a minute (about 0.44x capacity) plus four bursts of 10 requests 2 s apart (30 a minute, about 13x) at minutes 2, 17, 32 and 47. The first burst falls inside the 10-request smoke check. Daily limit off.",
+    "overload": "Sustained arrivals at 3x capacity. Daily limit on.",
+    "halved": "The brief's 'per-minute limit halved': steady's schedule and seed with the stand-in's per-minute limits (RPM, TPM and their refill) halved by limit_scale 0.5. limit_scale leaves the daily budgets alone, and the daily limit is off here too. 0.7x the full capacity is 1.4x the halved one.",
+    "daily": "steady's rate with the stand-in's daily budgets (RPD and TPD, both models) set so about 50 average requests' worth of 120b tokens are left: the run shows requests before and after the budget runs out. Daily limit on. Daily refill is continuous in the stand-in (an assumption for tokens per day), adding back about 2.3 tokens a second.",
+    "retry pair": "overload's rate with stand-in faults: 10% of calls answered 503 with Groq's error envelope, 5% of streams dropped after 5 chunks. Retries on and off, otherwise identical. Daily limit on. Each call's faults and timing samples come from a hash of (seed, request index, step, round, attempt), so a call gets the same draws in both runs whatever the order: only the retries differ.",
+    "seed": "steady and halved share a seed, as do the two retry runs, so the same call gets the same stand-in draws, and the same people the same patience.",
+    "patience_s": "An assumption, not a measurement: each simulated person waits a time drawn uniformly from 5 to 30 s after arrival, then leaves, and the request is cancelled as a disconnect would cancel it. The brief says people give up sooner than expected; nothing here measured how soon. 30 s is the deadline, so nobody waits past it. Drawn per scenario from its seed, for all N requests, so a smoke check gets the full run's first draws."
+  }
+}

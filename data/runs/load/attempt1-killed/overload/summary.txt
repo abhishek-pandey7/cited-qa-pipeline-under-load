@@ -1,0 +1,4 @@
+overload: 100 requests: given_up 32, ok 27, rate_limited 41; degraded 37, dropped 41, budget replies 0, given up 32, retries 2, replay misses 0
+    total_ms p50 5365 p95 23838 p99 25343 (ok only: p50 12738 p95 25343); peak in flight 3; ran 14.8 min; max send lag 2.7 ms, max untracked 4.4 ms
+    tokens 194124 (1941 per request, 7190 per ok answer); on requests whose person left: 72031 reported + about 5245 cut mid-call; stand-in charged 5486 on streams the client closed
+    stand-in rejections: map[429 TPM:2]

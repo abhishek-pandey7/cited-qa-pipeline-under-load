@@ -1,0 +1,40 @@
+{
+  "budget_replies": 0,
+  "budget_reply": "",
+  "capacity_per_min": 2.3,
+  "degraded": 1,
+  "dropped": 5,
+  "given_up": 2,
+  "given_up_tokens_cut_est": 0,
+  "given_up_tokens_reported": 3965,
+  "max_send_lag_ms": 0.8,
+  "max_untracked_ms": 0.9,
+  "name": "burst",
+  "offered_per_min": 4.1,
+  "ok_p50_ms": 3667.3,
+  "ok_p95_ms": 3898.9,
+  "peak_in_flight": 3,
+  "planned_min": 2.2,
+  "ran_min": 2.4,
+  "replay_misses": 0,
+  "requests": 10,
+  "retries": 0,
+  "retries_per_request": 0,
+  "standin_client_closed_tokens": 0,
+  "status": {
+    "given_up": 2,
+    "ok": 3,
+    "rate_limited": 5
+  },
+  "status_pct": {
+    "given_up": 20,
+    "ok": 30,
+    "rate_limited": 50
+  },
+  "tokens": 21323,
+  "tokens_per_ok_answer": 7107.7,
+  "tokens_per_request": 2132.3,
+  "total_p50_ms": 1160.1,
+  "total_p95_ms": 22780.1,
+  "total_p99_ms": 22780.1
+}

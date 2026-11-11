@@ -1,1 +1,1 @@
-{"faults":{},"limits":{},"replay_hits":143,"replay_misses":37,"requests":180,"status":{"200":180},"streams_completed":180,"streams_started":180}
+{"faults":{},"limits":{},"replay_by_source":{"trace":216},"replay_hits":216,"replay_misses":0,"requests":216,"status":{"200":216},"streams_completed":216,"streams_started":216}

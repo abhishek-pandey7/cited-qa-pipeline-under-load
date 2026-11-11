@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"testing"
@@ -156,5 +157,172 @@ func TestUsageTeachesTheTokenRatio(t *testing.T) {
 	g, _ = l.Acquire(context.Background(), "m", StepDecide, 1000, 5000)
 	if g.Need != 890 { // 0.79 x 1000 + the 100 completion tokens seen for decide
 		t.Fatalf("need %d, want 890", g.Need)
+	}
+}
+
+// drained is a limiter that has heard 6,000 tokens a minute (100 a second)
+// with none left, and whose sleeps return at once without moving the clock,
+// so bookings stack up as they would for calls arriving together.
+func drained(t *testing.T) (*Limiter, *clock) {
+	t.Helper()
+	l, c := newTestLimiter()
+	g, _ := l.Acquire(context.Background(), "m", StepDecide, 10, 0)
+	l.Observe(g, rec(200, map[string]string{"x-ratelimit-limit-tokens": "6000", "x-ratelimit-remaining-tokens": "0"}, ""))
+	l.sleep = func(context.Context, time.Duration) error { return nil }
+	return l, c
+}
+
+func secs(d time.Duration) float64 { return d.Seconds() }
+
+// Request A books decide (500) and holds draft (500); request B's decide
+// arrives next. A's draft goes at its held turn (10 s), not behind B (20 s).
+func TestHoldKeepsTheDraftsPlace(t *testing.T) {
+	l, _ := drained(t)
+	if w, _ := l.Wait("m", 500, 500); math.Abs(secs(w)-10) > 0.01 {
+		t.Fatalf("Wait for both calls %v, want 10s", w)
+	}
+	ga, ha, err := l.AcquireHolding(context.Background(), "m", StepDecide, 500, 0, HoldSpec{Step: StepDraft, PromptEst: 500})
+	if err != nil || ha == nil || math.Abs(secs(ga.Waited)-5) > 0.01 {
+		t.Fatalf("decide waited %v, hold %v, err %v", ga.Waited, ha, err)
+	}
+	gb, _ := l.Acquire(context.Background(), "m", StepDecide, 500, 0)
+	if math.Abs(secs(gb.Waited)-15) > 0.01 {
+		t.Fatalf("B's decide waited %v, want 15s (behind A's decide and held draft)", gb.Waited)
+	}
+	gd, err := l.AcquireHeld(context.Background(), ha, 500, 0)
+	if err != nil || math.Abs(secs(gd.Waited)-10) > 0.01 {
+		t.Fatalf("A's draft waited %v (err %v), want its held turn at 10s", gd.Waited, err)
+	}
+	if s := l.Snapshot("m"); s.Outstanding != 1500 || s.Level != -1500 {
+		t.Fatalf("outstanding %.0f level %.0f, want 1,500 booked", s.Outstanding, s.Level)
+	}
+}
+
+// Redeeming corrects the booking: a smaller estimate gives tokens back, a
+// larger one waits for the extra.
+func TestHoldIsCorrectedWhenRedeemed(t *testing.T) {
+	l, _ := drained(t)
+	_, h, _ := l.AcquireHolding(context.Background(), "m", StepDecide, 500, 0, HoldSpec{Step: StepDraft, PromptEst: 500})
+	if g, _ := l.AcquireHeld(context.Background(), h, 300, 0); math.Abs(secs(g.Waited)-10) > 0.01 || l.Snapshot("m").Level != -800 {
+		t.Fatalf("smaller: waited %v, level %.0f; want 10s and -800", g.Waited, l.Snapshot("m").Level)
+	}
+	l, _ = drained(t)
+	_, h, _ = l.AcquireHolding(context.Background(), "m", StepDecide, 500, 0, HoldSpec{Step: StepDraft, PromptEst: 500})
+	if g, _ := l.AcquireHeld(context.Background(), h, 700, 0); math.Abs(secs(g.Waited)-12) > 0.01 || l.Snapshot("m").Level != -1200 {
+		t.Fatalf("larger: waited %v, level %.0f; want 12s and -1,200", g.Waited, l.Snapshot("m").Level)
+	}
+}
+
+// An unused hold (decide refused, or the request failed) is returned.
+func TestHoldIsReturned(t *testing.T) {
+	l, _ := drained(t)
+	_, h, _ := l.AcquireHolding(context.Background(), "m", StepDecide, 500, 0, HoldSpec{Step: StepDraft, PromptEst: 500})
+	l.Release(h)
+	if s := l.Snapshot("m"); s.Level != -500 || s.Outstanding != 500 {
+		t.Fatalf("level %.0f outstanding %.0f, want only decide's 500 booked", s.Level, s.Outstanding)
+	}
+}
+
+// Decide's own turn (5 s) fits an 8 s deadline, but the held draft's (10 s)
+// doesn't: refused at once, and neither booking is kept.
+func TestHoldPastTheDeadlineIsRefused(t *testing.T) {
+	l, c := drained(t)
+	ctx, cancel := context.WithDeadline(context.Background(), c.t.Add(8*time.Second))
+	defer cancel()
+	_, _, err := l.AcquireHolding(ctx, "m", StepDecide, 500, 0, HoldSpec{Step: StepDraft, PromptEst: 500})
+	var lw *LimitWaitError
+	if !errors.As(err, &lw) || math.Abs(secs(lw.Wait)-10) > 0.01 {
+		t.Fatalf("err %v", err)
+	}
+	if s := l.Snapshot("m"); s.Level != 0 || s.Outstanding != 0 {
+		t.Fatalf("level %.0f outstanding %.0f: the refused bookings were kept", s.Level, s.Outstanding)
+	}
+}
+
+// Before the model's token limit is known there is nothing to hold.
+func TestNoHoldWhileTheLimitIsUnknown(t *testing.T) {
+	l, _ := newTestLimiter()
+	g, h, err := l.AcquireHolding(context.Background(), "m", StepDecide, 500, 0, HoldSpec{Step: StepDraft, PromptEst: 500})
+	if err != nil || g == nil || h != nil {
+		t.Fatalf("grant %v hold %v err %v", g, h, err)
+	}
+}
+
+// A per-minute 429 (or a 503 before any stream) charged nothing: the retry
+// reuses A's booking where it was and waits only for retry-after, not behind
+// B, which booked after A.
+func TestRetryReusesAFreeBooking(t *testing.T) {
+	ctx := context.Background()
+	l, _ := drained(t)
+	ga, _ := l.Acquire(ctx, "m", StepDecide, 500, 0) // turn at 5 s
+	gb, _ := l.Acquire(ctx, "m", StepDecide, 500, 0) // turn at 10 s
+	if math.Abs(secs(gb.Waited)-10) > 0.01 {
+		t.Fatalf("B waited %v", gb.Waited)
+	}
+	l.ObserveKeep(ga, rec(429, map[string]string{"retry-after": "1"}, "on tokens per minute (TPM): Limit 6000"))
+	g, err := l.Reuse(ctx, ga)
+	if err != nil || math.Abs(secs(g.Waited)-1) > 0.01 || g.Reason != "retry-after" {
+		t.Fatalf("retry waited %v (%s), err %v; want retry-after's 1s", g.Waited, g.Reason, err)
+	}
+	if s := l.Snapshot("m"); s.Level != -1000 || s.Outstanding != 1000 {
+		t.Fatalf("level %.0f outstanding %.0f: want A's and B's 500 each, still booked once", s.Level, s.Outstanding)
+	}
+
+	// A 503: no retry-after, so the retry goes at once (the backoff is the
+	// pipeline's), still on the same booking.
+	l, _ = drained(t)
+	ga, _ = l.Acquire(ctx, "m", StepDecide, 500, 0)
+	_, _ = l.Acquire(ctx, "m", StepDecide, 500, 0)
+	l.ObserveKeep(ga, rec(503, nil, `{"error":{"message":"Service Unavailable"}}`))
+	if g, _ := l.Reuse(ctx, ga); g.Waited != 0 || l.Snapshot("m").Level != -1000 {
+		t.Fatalf("503 retry waited %v, level %.0f", g.Waited, l.Snapshot("m").Level)
+	}
+
+	// No retry: the kept booking is returned.
+	l, _ = drained(t)
+	ga, _ = l.Acquire(ctx, "m", StepDecide, 500, 0)
+	l.ObserveKeep(ga, rec(503, nil, ""))
+	l.Release(ga)
+	if s := l.Snapshot("m"); s.Level != 0 || s.Outstanding != 0 {
+		t.Fatalf("level %.0f outstanding %.0f after release", s.Level, s.Outstanding)
+	}
+}
+
+// A stream that dropped after it started was charged: its booking is
+// settled as spent, and the retry books again like a new call, behind B.
+func TestRetryAfterADroppedStreamBooksAgain(t *testing.T) {
+	ctx := context.Background()
+	l, _ := drained(t)
+	ga, _ := l.Acquire(ctx, "m", StepDecide, 500, 0)
+	_, _ = l.Acquire(ctx, "m", StepDecide, 500, 0)
+	l.Observe(ga, &groq.Record{Status: 200, TransportError: "unexpected EOF"})
+	g, err := l.Acquire(ctx, "m", StepDecide, 500, 0)
+	if err != nil || math.Abs(secs(g.Waited)-15) > 0.01 {
+		t.Fatalf("retry waited %v, err %v; want 15s, behind B", g.Waited, err)
+	}
+	if s := l.Snapshot("m"); s.Level != -1500 {
+		t.Fatalf("level %.0f: want A's spent 500, B's 500 and the retry's 500", s.Level)
+	}
+}
+
+// The ratio is learned per step: decide's usage doesn't change draft's
+// estimate once draft has its own.
+func TestPromptRatioIsPerStep(t *testing.T) {
+	l, _ := newTestLimiter()
+	usage := func(p int) *groq.Record {
+		r := rec(200, map[string]string{"x-ratelimit-limit-tokens": "600000", "x-ratelimit-remaining-tokens": "600000"}, "")
+		r.Usage = []byte(fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":0}`, p))
+		return r
+	}
+	g, _ := l.Acquire(context.Background(), "m", StepDecide, 1000, 0)
+	l.Observe(g, usage(800)) // decide: 0.8
+	// Draft not seen yet: the model's ratio (0.8).
+	if n := l.Need("m", StepDraft, 1000, 0); n != 800 {
+		t.Fatalf("draft need before its own usage %d, want 800", n)
+	}
+	g, _ = l.Acquire(context.Background(), "m", StepDraft, 1000, 0)
+	l.Observe(g, usage(1300)) // draft: 1.3
+	if d, dr := l.Need("m", StepDecide, 1000, 0), l.Need("m", StepDraft, 1000, 0); d != 800 || dr != 1300 {
+		t.Fatalf("decide need %d, draft need %d; want 800 and 1,300", d, dr)
 	}
 }

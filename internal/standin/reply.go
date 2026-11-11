@@ -12,6 +12,7 @@ import (
 // replyPlan is what one response will say, and how many tokens of each kind.
 type replyPlan struct {
 	hit                            bool
+	source                         string // trace, trace-first-attempt, cache, or none (a miss)
 	step                           string
 	content, reasoning             string
 	prompt                         int
@@ -24,18 +25,33 @@ func (r replyPlan) completion() int { return r.reasoningTokens + r.contentTokens
 // median of real low-effort pipeline calls (31 on 120b, 55 on 20b), rounded.
 const missReasoningTokens = 40
 
-// reply replays the recorded reply for exactly this request (the key is
-// relay.CacheKey, as the pipeline stores it), or builds a minimal one.
-func (s *Server) reply(req groq.Request) replyPlan {
+// reply finds the recorded real reply for this call: first by the replay
+// key the pipeline sends (question, setting, step, round, attempt; without
+// the request index), then by that call's first attempt, then by
+// relay.CacheKey. Otherwise it builds a minimal one; poolDraw picks a
+// borrowed output length for a call that isn't a pipeline step.
+func (s *Server) reply(req groq.Request, key string, poolDraw float64) replyPlan {
 	step := stepOf(req.Messages)
+	if key != "" {
+		if p, ok := s.traces[key]; ok {
+			p.source = "trace"
+			return p
+		}
+		if k1 := firstAttempt(key); k1 != key {
+			if p, ok := s.traces[k1]; ok {
+				p.source = "trace-first-attempt"
+				return p
+			}
+		}
+	}
 	if rec, ok := s.replay[relay.CacheKey(req)]; ok {
 		if u, ok := rec.ParsedUsage(); ok {
 			r, _ := u.ReasoningTokens()
-			return replyPlan{hit: true, step: step, content: rec.Content, reasoning: rec.Reasoning, prompt: u.PromptTokens,
+			return replyPlan{hit: true, source: "cache", step: step, content: rec.Content, reasoning: rec.Reasoning, prompt: u.PromptTokens,
 				reasoningTokens: r, contentTokens: max(u.CompletionTokens-r, 0)}
 		}
 	}
-	p := replyPlan{step: step, prompt: s.estimatePrompt(req.Messages), reasoningTokens: missReasoningTokens}
+	p := replyPlan{source: "none", step: step, prompt: s.estimatePrompt(req.Messages), reasoningTokens: missReasoningTokens}
 	switch step {
 	case relay.StepUnderstand:
 		b, _ := json.Marshal(map[string]any{"paper": nil, "parts": []string{questionOf(req.Messages)}, "search_terms": []string{}})
@@ -57,7 +73,7 @@ func (s *Server) reply(req groq.Request) replyPlan {
 		}
 		r, c := float64(missReasoningTokens), 40.0
 		if len(pool) > 0 {
-			pair := pool[int(s.rand()*float64(len(pool)))%len(pool)]
+			pair := pool[int(poolDraw*float64(len(pool)))%len(pool)]
 			r, c = pair[0], pair[1]
 		}
 		p.reasoningTokens = int(r)

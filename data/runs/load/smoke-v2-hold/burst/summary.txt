@@ -1,0 +1,2 @@
+burst: 10 requests: ok 5, rate_limited 5; degraded 1, dropped 5, budget replies 0, retries 0, replay misses 0
+    total_ms p50 1661 p95 26534 (ok only: p50 3886 p95 26534); max send lag 3.9 ms, max untracked 0.6 ms

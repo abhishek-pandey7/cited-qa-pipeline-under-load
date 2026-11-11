@@ -1,0 +1,4 @@
+daily: 10 requests: ok 5, rate_limited 5; degraded 0, dropped 0, budget replies 5, retries 0, replay misses 0
+    total_ms p50 756 p95 3551 (ok only: p50 3136 p95 3551); max send lag 1.0 ms, max untracked 1.2 ms
+    stand-in rejections: map[429 TPD:1]
+    budget reply: "The assistant has used up today's model budget, so it can't look this up in the papers right now. It will be able to answer again after 13:46 UTC."

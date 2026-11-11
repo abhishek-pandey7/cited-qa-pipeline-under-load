@@ -1,0 +1,11 @@
+request_id,scenario,source,start_time,first_token_ms,total_ms,status,retries,tokens_in,tokens_out,retrieval_setting,answer_grade,question_id,draft_first_token_ms,degraded
+burst-20261111T153444-001,burst,stand-in,2026-11-11T15:34:44.027Z,3667.3,3667.3,ok,0,4196,297,s512-ts-k5,not_graded,Q01,2726.8,false
+burst-20261111T153444-002,burst,stand-in,2026-11-11T15:35:44.027Z,2280.5,2280.5,ok,0,4604,326,s512-ts-k5,not_graded,Q02,1957.5,false
+burst-20261111T153444-005,burst,stand-in,2026-11-11T15:36:46.027Z,913.3,913.3,rate_limited,0,347,75,s512-ts-k5,not_graded,Q05,,false
+burst-20261111T153444-003,burst,stand-in,2026-11-11T15:36:44.027Z,3898.9,3898.9,ok,0,5129,447,s512-ts-k5,not_graded,Q03,2007.9,false
+burst-20261111T153444-006,burst,stand-in,2026-11-11T15:36:48.027Z,1017.3,1017.3,rate_limited,0,384,155,s512-ts-k5,not_graded,Q06,,false
+burst-20261111T153444-008,burst,stand-in,2026-11-11T15:36:52.027Z,854.6,854.6,rate_limited,0,349,99,s512-ts-k5,not_graded,Q08,,false
+burst-20261111T153444-009,burst,stand-in,2026-11-11T15:36:54.027Z,1160.1,1160.1,rate_limited,0,358,118,s512-ts-k5,not_graded,Q09,,false
+burst-20261111T153444-010,burst,stand-in,2026-11-11T15:36:56.027Z,987.0,987.0,rate_limited,0,351,123,s512-ts-k5,not_graded,Q10,,false
+burst-20261111T153444-007,burst,stand-in,2026-11-11T15:36:50.027Z,10742.4,10742.4,timeout,0,357,181,s256-ts-k5,not_graded,Q07,,true
+burst-20261111T153444-004,burst,stand-in,2026-11-11T15:36:44.027Z,22780.1,22780.1,timeout,0,3149,278,s512-ts-k5,not_graded,Q04,,false

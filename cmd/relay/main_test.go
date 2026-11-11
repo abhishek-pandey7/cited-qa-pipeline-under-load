@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"the-relay/internal/awake"
 	"the-relay/internal/groq"
 	"the-relay/internal/relay"
 )
@@ -169,7 +170,7 @@ func TestLateSendsAreFlagged(t *testing.T) {
 }
 
 func TestKeepAwake(t *testing.T) {
-	release, err := keepAwake()
+	release, err := awake.KeepAwake()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,3 @@
+burst: 10 requests: given_up 2, ok 3, rate_limited 5; degraded 1, dropped 5, budget replies 0, given up 2, retries 0, replay misses 0
+    total_ms p50 1160 p95 22780 p99 22780 (ok only: p50 3667 p95 3899); peak in flight 3; ran 2.4 min; max send lag 0.8 ms, max untracked 0.9 ms
+    tokens 21323 (2132 per request, 7108 per ok answer); on requests whose person left: 3965 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed

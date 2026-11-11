@@ -1,0 +1,2 @@
+steady: 10 requests: ok 10; degraded 0, dropped 0, budget replies 0, retries 0, replay misses 0
+    total_ms p50 2956 p95 3806 (ok only: p50 2956 p95 3806); max send lag 0.7 ms, max untracked 2.8 ms

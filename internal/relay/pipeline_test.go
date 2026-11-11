@@ -242,6 +242,50 @@ func TestSendLagIsRecorded(t *testing.T) {
 	}
 }
 
+// The stand-in gets a replay key on every call; Groq never does.
+func TestReplayKeyGoesOnlyToTheStandin(t *testing.T) {
+	h := newHarness(t, with(happy, StepDecide, 1, fakeReply{Status: 429, Body: rpmBody, Header: map[string]string{"retry-after": "0.05"}}), nil)
+	r := h.ask(testQuestion)
+	idx := requestIndex(r.RequestID) // "eval-test-007" -> "007"
+	h.llm.mu.Lock()
+	keys := map[string]string{}
+	for _, c := range h.llm.calls {
+		keys[c.Step+"/"+fmt.Sprint(c.StepN)] = c.ReplayKey
+	}
+	h.llm.mu.Unlock()
+	for call, want := range map[string]string{
+		"understand/1": ReplayKey("Q01", "s512-ts-k5", StepUnderstand, 0, 1),
+		"decide/1":     ReplayKey("Q01", "s512-ts-k5", StepDecide, 0, 1),
+		"decide/2":     ReplayKey("Q01", "s512-ts-k5", StepDecide, 0, 2), // the retry after the 429
+		"draft/1":      ReplayKey("Q01", "s512-ts-k5", StepDraft, 1, 1),
+		"verify/1":     ReplayKey("Q01", "s512-ts-k5", StepVerify, 1, 1),
+	} {
+		if want = WithRequest(want, idx); keys[call] != want {
+			t.Errorf("%s: replay key %q, want %q", call, keys[call], want)
+		}
+	}
+
+	// The same pipeline told its base URL is Groq's sends no key. (Its client
+	// still points at the fake server, so nothing leaves the machine.)
+	h2 := newHarness(t, happy, nil)
+	h2.cfg.BaseURL = "https://api.groq.com/openai/v1"
+	p := NewPipeline(h2.cfg, h2.p.setting, h2.p.client, h2.retr)
+	if p.source != "real" {
+		t.Fatalf("source %q", p.source)
+	}
+	p.Run(context.Background(), "real-001", "eval-test", Question{ID: "Q01", Text: testQuestion}, time.Now())
+	h2.llm.mu.Lock()
+	defer h2.llm.mu.Unlock()
+	for _, c := range h2.llm.calls {
+		if c.ReplayKey != "" {
+			t.Fatalf("a real-source call sent %q", c.ReplayKey)
+		}
+	}
+	if len(h2.llm.calls) == 0 {
+		t.Fatal("no calls")
+	}
+}
+
 func TestRefusePathSkipsDraftAndVerify(t *testing.T) {
 	h := newHarness(t, with(happy, StepDecide, 0, fakeReply{Content: decideRefuse}), nil)
 	r := h.ask("What inference speed did the Transformer reach on one GPU?")

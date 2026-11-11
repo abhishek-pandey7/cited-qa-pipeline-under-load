@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -76,7 +77,11 @@ func stream(t *testing.T, url string, req groq.Request) *groq.Record {
 func TestStreamsLikeGroq(t *testing.T) {
 	req := request(big, "You are the draft step of a test.", "Question: what?")
 	content, reasoning := "The schedule uses warmup_steps = 4000 [1706.03762v7#0026].", "Copy the number from the passage."
-	_, url := start(t, testConfig(), Replay{relay.CacheKey(req): recorded(content, reasoning, 500, 30, 10)})
+	// Time scale 1: at 0.2 the 20 content chunks come 0.4 ms apart, and
+	// Windows timers can deliver them in one read (first content == end).
+	cfg := testConfig()
+	cfg.TimeScale = 1
+	_, url := start(t, cfg, Replay{relay.CacheKey(req): recorded(content, reasoning, 500, 30, 10)})
 	rec := stream(t, url, req)
 	if rec.Status != 200 || rec.TransportError != "" || rec.FinishReason != "stop" {
 		t.Fatalf("status %d finish %q error %q", rec.Status, rec.FinishReason, rec.TransportError)
@@ -148,6 +153,7 @@ func TestTimingFollowsTheModel(t *testing.T) {
 
 func TestGapGrowsWithOutputLength(t *testing.T) {
 	cfg := testConfig()
+	cfg.TimeScale = 1 // at 0.2, a Windows timer delay counts five times over
 	short, long := request(big, "You are the draft step.", "Question: short"), request(big, "You are the draft step.", "Question: long")
 	_, url := start(t, cfg, Replay{
 		relay.CacheKey(short): recorded(strings.Repeat("a ", 20), "", 300, 20, 0),
@@ -158,14 +164,16 @@ func TestGapGrowsWithOutputLength(t *testing.T) {
 		return (r.EndMS - *r.FirstContentMS) / cfg.TimeScale
 	}
 	gs, gl := gap(short), gap(long)
-	// 19 and 399 gaps at 500 tokens/s: 38 ms and 798 ms.
-	if gs > 120 || gl < 650 || gl > 1000 {
-		t.Fatalf("gap %.0f ms for 20 tokens, %.0f ms for 400", gs, gl)
+	// 19 and 399 gaps at 500 tokens/s: 38 ms and 798 ms. Check the growth,
+	// not an upper bound a slow timer can break.
+	if gl < 650 || gl < 10*gs {
+		t.Fatalf("gap %.0f ms for 20 tokens, %.0f ms for 400: want at least 650 ms and 10x", gs, gl)
 	}
 }
 
 func TestSlotsQueueFIFOAndDecodeSlows(t *testing.T) {
 	cfg := testConfig()
+	cfg.TimeScale = 1 // real time: 50 ms arrivals stay well apart on Windows timers
 	cfg.Models[big].Load = Load{Slots: 1, SlowdownPerExtra: 0}
 	req := request(big, "You are the draft step.", "Question: q")
 	_, url := start(t, cfg, Replay{relay.CacheKey(req): recorded(strings.Repeat("y ", 100), "", 300, 100, 0)})
@@ -175,15 +183,17 @@ func TestSlotsQueueFIFOAndDecodeSlows(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			time.Sleep(time.Duration(i) * 15 * time.Millisecond)
+			time.Sleep(time.Duration(i) * 50 * time.Millisecond)
 			u, _ := stream(t, url, req).ParsedUsage()
 			queues[i] = u.QueueTime * 1000
 		}()
 	}
 	wg.Wait()
-	// One slot: each waits for the ones before it. Service is about 450 ms of
-	// model time; the arrivals are 75 ms of model time apart.
-	if !(queues[0] < 200 && queues[1] > queues[0]+250 && queues[2] > queues[1]+250) {
+	// One slot: each waits for the ones before it. Service is about 450 ms;
+	// arrivals are 50 ms apart. Sorted, so a late wake-up can't reorder them.
+	q := slices.Clone(queues)
+	slices.Sort(q)
+	if !(q[0] < 200 && q[1] > q[0]+250 && q[2] > q[1]+250) {
 		t.Fatalf("queue times %v ms: want each about one service time after the one before", queues)
 	}
 
@@ -280,12 +290,54 @@ func TestDailyBudgetSpentAndLimitScale(t *testing.T) {
 		t.Fatalf("the pipeline classes it %q", relay.Classify(rec))
 	}
 
+	// Halved: tokens per minute halve; requests per day (the requests
+	// headers) don't.
 	cfg = testConfig()
 	cfg.LimitScale = 0.5
 	_, url = start(t, cfg, Replay{})
 	rec = stream(t, url, request(big, "You are the memory step.", "Question: q"))
-	if rec.Headers.Get("x-ratelimit-limit-tokens") != "4000" || rec.Headers.Get("x-ratelimit-limit-requests") != "500" {
+	if rec.Headers.Get("x-ratelimit-limit-tokens") != "4000" || rec.Headers.Get("x-ratelimit-limit-requests") != "1000" {
 		t.Fatalf("halved limits: %v", rec.Headers)
+	}
+}
+
+// limit_scale is the brief's "per-minute limit halved": RPM and TPM and
+// their refill scale, RPD and TPD and theirs don't.
+func TestLimitScaleIsPerMinuteOnly(t *testing.T) {
+	now := time.Now()
+	ml := newModelLimits(Limits{RPM: 30, TPM: 8000, RPD: 1000, TPD: 200000}, 0.5, 0, true, now)
+	if ml.limits != (Limits{RPM: 15, TPM: 4000, RPD: 1000, TPD: 200000}) {
+		t.Fatalf("limits %+v", ml.limits)
+	}
+	for name, c := range map[string]struct {
+		b              *bucket
+		capacity, rate float64
+	}{
+		"rpm": {ml.rpm, 15, 15.0 / 60}, "tpm": {ml.tpm, 4000, 4000.0 / 60},
+		"rpd": {ml.rpd, 1000, 1000.0 / 86400}, "tpd": {ml.tpd, 200000, 200000.0 / 86400},
+	} {
+		if c.b.capacity != c.capacity || math.Abs(c.b.rate-c.rate) > 1e-9 {
+			t.Errorf("%s: capacity %.0f rate %.6f, want %.0f and %.6f", name, c.b.capacity, c.b.rate, c.capacity, c.rate)
+		}
+	}
+}
+
+// With daily limits off, a spent daily budget doesn't refuse, isn't
+// charged, and its headers stay full; the per-minute limits still apply.
+func TestDailyLimitsOff(t *testing.T) {
+	cfg := testConfig()
+	cfg.DailySpent, cfg.DailyLimitsOff = 1, true
+	cfg.Models[big].Limits.RPM = 2
+	_, url := start(t, cfg, Replay{})
+	req := request(big, "You are the memory step.", "Question: q")
+	for i := range 2 {
+		rec := stream(t, url, req)
+		if rec.Status != 200 || rec.Headers.Get("x-ratelimit-remaining-requests") != "1000" {
+			t.Fatalf("call %d: %d, remaining-requests %q", i+1, rec.Status, rec.Headers.Get("x-ratelimit-remaining-requests"))
+		}
+	}
+	if rec := stream(t, url, req); rec.Status != 429 || rec.LimitKind != "RPM" {
+		t.Fatalf("third call in a minute at RPM 2: %d %s", rec.Status, rec.LimitKind)
 	}
 }
 
@@ -403,6 +455,18 @@ func TestAuthIsRequired(t *testing.T) {
 // The pipeline runs against the stand-in by changing only base_url.
 func TestPipelineRunsAgainstTheStandin(t *testing.T) {
 	_, url := start(t, testConfig(), Replay{})
+	cfg := pipelineConfig(t, url)
+	p := relay.NewPipeline(cfg, relay.Setting{Name: "s512-ts-k5"}, groq.NewClient(url, key), retriever{})
+	r := p.Run(context.Background(), "standin-001", "eval-standin", relay.Question{ID: "Q01", Text: "How many warmup steps?"}, time.Now())
+	// No recordings here, so decide's miss reply refuses.
+	if r.Status != relay.StatusOK || r.Decision != "refuse" || r.ReplayMisses != 2 || r.Calls != 2 {
+		t.Fatalf("status %s decision %s misses %d calls %d (%s)", r.Status, r.Decision, r.ReplayMisses, r.Calls, r.Error)
+	}
+}
+
+// pipelineConfig is the relay config for a run against the stand-in at url.
+func pipelineConfig(t *testing.T, url string) *relay.Config {
+	t.Helper()
 	cfg := &relay.Config{
 		BaseURL: url, KeyEnv: "STANDIN_TEST_KEY",
 		Models:           relay.Models{Understand: small, Decide: big, Draft: big, Verify: small, Memory: big},
@@ -424,12 +488,7 @@ func TestPipelineRunsAgainstTheStandin(t *testing.T) {
 	if cfg.Source() != "stand-in" {
 		t.Fatalf("source %q", cfg.Source())
 	}
-	p := relay.NewPipeline(cfg, relay.Setting{Name: "s512-ts-k5"}, groq.NewClient(url, key), retriever{})
-	r := p.Run(context.Background(), "standin-001", "eval-standin", relay.Question{ID: "Q01", Text: "How many warmup steps?"}, time.Now())
-	// No recordings here, so decide's miss reply refuses.
-	if r.Status != relay.StatusOK || r.Decision != "refuse" || r.ReplayMisses != 2 || r.Calls != 2 {
-		t.Fatalf("status %s decision %s misses %d calls %d (%s)", r.Status, r.Decision, r.ReplayMisses, r.Calls, r.Error)
-	}
+	return cfg
 }
 
 type retriever struct{}

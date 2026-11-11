@@ -15,10 +15,15 @@ import (
 )
 
 // ResultsHeader is the brief's columns in the brief's order, then
-// question_id and draft_first_token_ms (the first draft's first content
-// token, blank when there was no live draft), which shows what checking costs.
+// question_id; draft_first_token_ms (the first draft's first content token,
+// blank when there was no live draft), which shows what checking costs; and
+// degraded (true when the limit policy answered with its smaller setting).
 var ResultsHeader = []string{"request_id", "scenario", "source", "start_time", "first_token_ms", "total_ms",
-	"status", "retries", "tokens_in", "tokens_out", "retrieval_setting", "answer_grade", "question_id", "draft_first_token_ms"}
+	"status", "retries", "tokens_in", "tokens_out", "retrieval_setting", "answer_grade", "question_id", "draft_first_token_ms", "degraded"}
+
+// added are the columns appended after the brief's, with the value an older
+// row gets when its file is migrated to the current header.
+var added = map[string]string{"question_id": "", "draft_first_token_ms": "", "degraded": "false"}
 
 // IsEval mirrors eval/grading.py: scenarios named eval* are graded; every
 // other scenario is a load test, graded not_graded.
@@ -47,6 +52,9 @@ func OpenOutputs(dir string) (*Outputs, error) {
 	o := &Outputs{}
 	var isNew bool
 	var err error
+	if err := migrateResults(filepath.Join(dir, "results.csv")); err != nil {
+		return nil, err
+	}
 	if o.results, isNew, err = open("results.csv"); err != nil {
 		return nil, err
 	}
@@ -83,6 +91,8 @@ func (o *Outputs) Write(r *Result) error {
 		"tokens_in": r.TokensIn, "tokens_out": r.TokensOut, "calls": r.Calls, "cache_hits": r.CacheHits,
 		"decision": r.Decision, "rounds": r.Rounds, "parts_dropped": r.PartsDropped, "untracked_ms": r.UntrackedMS,
 		"send_lag_ms": r.SendLagMS, "replay_hits": r.ReplayHits, "replay_misses": r.ReplayMisses,
+		"degraded": r.Degraded, "intended_setting": r.IntendedSetting,
+		"given_up": r.GivenUp, "cut_tokens_est": r.CutTokensEst,
 		"error": r.Error,
 	}}
 	if err := enc.Encode(summary); err != nil {
@@ -104,7 +114,7 @@ func (o *Outputs) Write(r *Result) error {
 	}
 	row := []string{r.RequestID, r.Scenario, r.Source, r.Arrival.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
 		ms1(r.FirstTokenMS), ms1(r.TotalMS), r.Status, strconv.Itoa(r.Retries),
-		strconv.Itoa(r.TokensIn), strconv.Itoa(r.TokensOut), r.Setting, grade, r.QuestionID, ""}
+		strconv.Itoa(r.TokensIn), strconv.Itoa(r.TokensOut), r.Setting, grade, r.QuestionID, "", strconv.FormatBool(r.Degraded)}
 	if r.DraftFirstTokenMS != nil {
 		row[13] = ms1(*r.DraftFirstTokenMS)
 	}
@@ -126,6 +136,45 @@ func (o *Outputs) Write(r *Result) error {
 
 func ms1(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
 
+// migrateResults rewrites an existing results.csv whose header is an older,
+// shorter version of ResultsHeader, giving every old row the default for
+// each column added since. Any other header is an error, never overwritten.
+func migrateResults(path string) error {
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := csv.NewReader(f).ReadAll()
+	f.Close()
+	if err != nil || len(rows) == 0 || len(rows[0]) == len(ResultsHeader) && strings.Join(rows[0], ",") == strings.Join(ResultsHeader, ",") {
+		return err
+	}
+	old := rows[0]
+	if len(old) >= len(ResultsHeader) || strings.Join(old, ",") != strings.Join(ResultsHeader[:len(old)], ",") {
+		return fmt.Errorf("%s: header %v is not an older form of %v; not touching it", path, old, ResultsHeader)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "results.*.tmp")
+	if err != nil {
+		return err
+	}
+	w := csv.NewWriter(tmp)
+	_ = w.Write(ResultsHeader)
+	for _, r := range rows[1:] {
+		for _, col := range ResultsHeader[len(old):] {
+			r = append(r, added[col])
+		}
+		_ = w.Write(r)
+	}
+	w.Flush()
+	if err := errors.Join(w.Error(), tmp.Close()); err != nil {
+		return errors.Join(err, os.Remove(tmp.Name()))
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
 func (o *Outputs) Close() error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -138,6 +187,10 @@ type Job struct {
 	Question Question
 	Pipeline *Pipeline
 	Scenario string
+	// Patience, when set, is how long the person waits from arrival before
+	// leaving. Then the request is cancelled as a disconnect would cancel it,
+	// with cause ErrGaveUp. The pipeline never sees it in advance.
+	Patience time.Duration
 }
 
 // Batch sends jobs open-loop: job i arrives at start + i x Interval whether
@@ -149,10 +202,13 @@ type Job struct {
 // request ended by the daily limit is left unrecorded, so a later -resume
 // sends it again.
 type Batch struct {
-	Pipeline    *Pipeline // for Run
-	Out         *Outputs
-	Scenario    string // for Run
-	Interval    time.Duration
+	Pipeline *Pipeline // for Run
+	Out      *Outputs
+	Scenario string // for Run
+	Interval time.Duration
+	// Offsets, when set, is each job's arrival after the start (one per
+	// job), for schedules that aren't evenly spaced. Interval is then unused.
+	Offsets     []time.Duration
 	StopOnDaily bool
 }
 
@@ -185,6 +241,9 @@ func (b *Batch) RunJobs(ctx context.Context, jobs []Job) ([]*Result, BatchReport
 	var wg sync.WaitGroup
 	for i, j := range jobs {
 		arrival := start.Add(time.Duration(i) * b.Interval)
+		if b.Offsets != nil {
+			arrival = start.Add(b.Offsets[i])
+		}
 		t := time.NewTimer(time.Until(arrival))
 		select {
 		case <-t.C:
@@ -201,7 +260,14 @@ func (b *Batch) RunJobs(ctx context.Context, jobs []Job) ([]*Result, BatchReport
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r := j.Pipeline.Run(ctx, id, j.Scenario, j.Question, arrival)
+			jctx := ctx
+			if j.Patience > 0 {
+				c, cancel := context.WithCancelCause(ctx)
+				leave := time.AfterFunc(time.Until(arrival.Add(j.Patience)), func() { cancel(ErrGaveUp) })
+				defer func() { leave.Stop(); cancel(nil) }()
+				jctx = c
+			}
+			r := j.Pipeline.Run(jctx, id, j.Scenario, j.Question, arrival)
 			results[i] = r
 			mu.Lock()
 			defer mu.Unlock()

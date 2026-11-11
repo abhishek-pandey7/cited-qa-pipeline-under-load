@@ -1,0 +1,3 @@
+halved: 10 requests: given_up 3, ok 7; degraded 5, dropped 0, budget replies 0, given up 3, retries 0, replay misses 0
+    total_ms p50 5944 p95 15245 p99 15245 (ok only: p50 5136 p95 15245); peak in flight 1; ran 5.8 min; max send lag 1.6 ms, max untracked 1.2 ms
+    tokens 41447 (4145 per request, 5921 per ok answer); on requests whose person left: 9058 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed

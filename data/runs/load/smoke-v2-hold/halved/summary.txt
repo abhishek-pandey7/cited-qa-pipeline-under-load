@@ -1,0 +1,2 @@
+halved: 10 requests: ok 9, rate_limited 1; degraded 6, dropped 1, budget replies 0, retries 0, replay misses 0
+    total_ms p50 7611 p95 20341 (ok only: p50 13756 p95 20341); max send lag 3.2 ms, max untracked 1.2 ms

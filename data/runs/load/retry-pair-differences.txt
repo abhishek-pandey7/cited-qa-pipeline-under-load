@@ -1,0 +1,149 @@
+001 Q01: retries on ok                        4287 ms, retries 1,  4493 tok, ['503@drafta1'] | off error                     1573 ms,  2293 tok, ['503@drafta1']
+005 Q05: retries on rate_limited               982 ms, retries 0,   422 tok, [] | off given_up (degraded)       8025 ms,   422 tok, []
+007 Q07: retries on rate_limited              1505 ms, retries 0,   538 tok, [] | off given_up (degraded)       5603 ms,   538 tok, []
+009 Q09: retries on rate_limited              1763 ms, retries 1,   476 tok, ['503@understanda1'] | off given_up (degraded)       6800 ms,     0 tok, ['503@understanda1']
+013 Q13: retries on rate_limited               991 ms, retries 0,   423 tok, [] | off ok (degraded)             7000 ms,  2161 tok, []
+014 Q14: retries on rate_limited              3976 ms, retries 1,   518 tok, ['drop@decidea1'] | off given_up (degraded)       8482 ms,   518 tok, []
+016 Q16: retries on rate_limited              1387 ms, retries 0,   431 tok, [] | off given_up (degraded)      18897 ms,  2537 tok, []
+017 Q17: retries on given_up (degraded)       9924 ms, retries 1,  2382 tok, ['503@decidea1'] | off rate_limited              2225 ms,   506 tok, []
+018 Q18: retries on ok (degraded)            25631 ms, retries 2,  4242 tok, ['drop@understanda1', '503@decidea1'] | off rate_limited               958 ms,     0 tok, ['drop@understanda1']
+019 Q19: retries on rate_limited               887 ms, retries 0,   442 tok, [] | off given_up                 15451 ms,  2706 tok, []
+021 Q01: retries on given_up                 13930 ms, retries 0,  2293 tok, [] | off ok                        9936 ms,  4493 tok, []
+022 Q02: retries on ok (degraded)            20748 ms, retries 0,  4002 tok, [] | off ok                       21792 ms,  4930 tok, []
+023 Q03: retries on given_up (degraded)      25388 ms, retries 0,  1979 tok, [] | off rate_limited               994 ms,   495 tok, []
+025 Q05: retries on rate_limited               980 ms, retries 0,   422 tok, [] | off ok (degraded)            13497 ms,  4643 tok, []
+027 Q07: retries on given_up (degraded)      23640 ms, retries 0,  2156 tok, [] | off rate_limited              1128 ms,   538 tok, []
+029 Q09: retries on rate_limited              1029 ms, retries 0,   476 tok, [] | off given_up (degraded)      18471 ms,  2730 tok, []
+030 Q10: retries on ok                       26632 ms, retries 0,  7573 tok, [] | off rate_limited               834 ms,   474 tok, []
+031 Q11: retries on rate_limited              1799 ms, retries 0,   535 tok, [] | off error (degraded)         20298 ms,  2499 tok, ['503@drafta1']
+033 Q13: retries on rate_limited              1003 ms, retries 0,   423 tok, [] | off ok (degraded)             7611 ms,  2161 tok, []
+035 Q15: retries on rate_limited               913 ms, retries 0,   420 tok, [] | off given_up (degraded)       8659 ms,   420 tok, []
+036 Q16: retries on given_up (degraded)      29348 ms, retries 0,  7749 tok, [] | off rate_limited             27996 ms,  7141 tok, []
+041 Q01: retries on rate_limited             14546 ms, retries 1,  2293 tok, ['drop@drafta1'] | off given_up                 16058 ms,  2293 tok, []
+045 Q05: retries on given_up (degraded)      19831 ms, retries 0,  2272 tok, [] | off ok (degraded)            14844 ms,  4643 tok, []
+046 Q06: retries on rate_limited               901 ms, retries 0,   539 tok, [] | off ok (degraded)            19351 ms,  5309 tok, []
+047 Q07: retries on given_up (degraded)      20924 ms, retries 0,  2156 tok, [] | off rate_limited               794 ms,   538 tok, []
+049 Q09: retries on given_up (degraded)      28157 ms, retries 0,  3691 tok, [] | off ok (degraded)            27933 ms,  5616 tok, []
+050 Q10: retries on given_up (degraded)      15510 ms, retries 0,  2216 tok, [] | off rate_limited               651 ms,   474 tok, []
+052 Q12: retries on rate_limited               904 ms, retries 0,   531 tok, [] | off ok (degraded)             3417 ms,  2613 tok, []
+053 Q13: retries on ok (degraded)             3663 ms, retries 0,  2161 tok, [] | off given_up (degraded)       5510 ms,   423 tok, []
+055 Q15: retries on rate_limited               915 ms, retries 0,   420 tok, [] | off ok (degraded)             8921 ms,  2066 tok, []
+056 Q16: retries on given_up (degraded)      17368 ms, retries 0,  2537 tok, [] | off rate_limited              1032 ms,   431 tok, []
+057 Q17: retries on rate_limited               918 ms, retries 1,   506 tok, ['503@understanda1'] | off ok (degraded)            19963 ms,  4134 tok, ['503@understanda1']
+058 Q18: retries on ok (degraded)            19394 ms, retries 0,  4242 tok, [] | off rate_limited               684 ms,   480 tok, []
+059 Q19: retries on rate_limited              1920 ms, retries 1,   442 tok, ['drop@understanda1'] | off given_up (degraded)      24713 ms,  1940 tok, ['drop@understanda1']
+060 Q20: retries on given_up                 11594 ms, retries 0,  1957 tok, [] | off given_up (degraded)      11594 ms,   420 tok, []
+061 Q01: retries on given_up                 20020 ms, retries 0,  2293 tok, [] | off rate_limited               890 ms,   425 tok, []
+062 Q02: retries on rate_limited               795 ms, retries 0,   445 tok, [] | off error                     1008 ms,   445 tok, ['drop@decidea1']
+063 Q03: retries on ok (degraded)            18791 ms, retries 2,  3947 tok, ['503@decidea1', '503@verifya1'] | off error                     1624 ms,   495 tok, ['503@decidea1']
+064 Q04: retries on rate_limited               779 ms, retries 0,   495 tok, [] | off ok                       26614 ms,  7035 tok, []
+065 Q05: retries on ok (degraded)            16599 ms, retries 0,  4643 tok, [] | off rate_limited               836 ms,   422 tok, []
+070 Q10: retries on given_up (degraded)      13250 ms, retries 0,   474 tok, [] | off rate_limited               816 ms,   474 tok, []
+071 Q11: retries on rate_limited               876 ms, retries 0,   535 tok, [] | off error (degraded)          7117 ms,   535 tok, ['503@decidea1']
+074 Q14: retries on rate_limited              1036 ms, retries 1,   518 tok, ['503@understanda1'] | off error                     9901 ms,     0 tok, ['503@understanda1', '503@decidea1']
+075 Q15: retries on ok (degraded)             6295 ms, retries 2,  2066 tok, ['503@decidea1', '503@decidea2'] | off rate_limited               754 ms,   420 tok, []
+076 Q16: retries on given_up (degraded)      14035 ms, retries 1,  2537 tok, ['503@decidea1'] | off error                      508 ms,   431 tok, ['503@decidea1']
+077 Q17: retries on rate_limited               887 ms, retries 0,   506 tok, [] | off given_up                  8617 ms,  3296 tok, []
+078 Q18: retries on given_up (degraded)       5174 ms, retries 0,   480 tok, [] | off given_up                  5174 ms,  3107 tok, []
+079 Q19: retries on given_up                 24601 ms, retries 0,  2706 tok, [] | off ok (degraded)            23276 ms,  4743 tok, []
+080 Q20: retries on given_up                  6505 ms, retries 0,   420 tok, [] | off given_up (degraded)       6505 ms,   420 tok, []
+085 Q05: retries on given_up (degraded)      19629 ms, retries 0,  2272 tok, [] | off ok (degraded)            17272 ms,  4643 tok, []
+090 Q10: retries on rate_limited               775 ms, retries 0,   474 tok, [] | off given_up (degraded)       9460 ms,   474 tok, []
+091 Q11: retries on given_up (degraded)      19589 ms, retries 0,  2499 tok, [] | off ok (degraded)            17666 ms,  4921 tok, []
+092 Q12: retries on rate_limited               862 ms, retries 0,   531 tok, [] | off given_up (degraded)       7931 ms,   531 tok, []
+095 Q15: retries on ok (degraded)            13568 ms, retries 0,  2066 tok, [] | off rate_limited               817 ms,   420 tok, []
+096 Q16: retries on rate_limited               770 ms, retries 0,   431 tok, [] | off rate_limited (degraded)   22304 ms,  6115 tok, []
+097 Q17: retries on given_up (degraded)       5325 ms, retries 0,   506 tok, [] | off rate_limited               908 ms,   506 tok, []
+098 Q18: retries on ok (degraded)            13422 ms, retries 0,  4242 tok, [] | off rate_limited               585 ms,   480 tok, []
+099 Q19: retries on given_up (degraded)      12135 ms, retries 0,  2382 tok, [] | off rate_limited               892 ms,   442 tok, []
+100 Q20: retries on rate_limited              1077 ms, retries 1,   420 tok, ['503@understanda1'] | off given_up                 10674 ms,  1537 tok, ['503@understanda1']
+
+59 of 100 requests end differently.
+
+== 076: time by cause (ms), retries on / off / difference
+  own retries                     247        0     +247
+  limiter, first attempts       12009        0   +12009
+  policy and retrieval            463      187     +276
+  model calls                    1315      320     +994
+  other                             0        0       -0
+  total                         14035      508   +13527
+
+  -- retries on 076
+    queue    admit      r0 a0        0 +      0  {}
+    limiter  understand r0 a1        0 +      0  {'need_tokens': 466, 'waited_ms': 0}
+    model    understand r0 a1        0 +    320  {'status': 200, 'prompt_tokens': 347, 'completion_tokens': 84}
+    tool     retrieve   r0 a1      321 +    197  {'setting': 's512-ts-k5'}
+    local    policy     r0 a0      518 +      0  {'need_tokens': 4636, 'wait_ms': 29271, 'decision': 'does not fit', 'setting': 's512-ts-k5'}
+    tool     retrieve   r0 a1      518 +    265  {'setting': 's256-ts-k5'}
+    local    policy     r0 a0      783 +      1  {'need_tokens': 3770, 'wait_ms': 22510, 'decision': 'fits', 'setting': 's256-ts-k5'}
+    limiter  decide     r0 a1      784 +   8388  {'need_tokens': 1887, 'waited_ms': 8388.001, 'reason': 'tpm', 'hold_for': 'draft'}
+    model    decide     r0 a1     9172 +      1  {'status': 503, 'error_class': 'server_error', 'error': 'Service Unavailable'}
+    backoff  decide     r0 a1     9173 +    246  {'kept_booking': True, 'wait_ms': 245.868, 'after': 'server_error'}
+    limiter  decide     r0 a2     9419 +      0  {'need_tokens': 1887, 'waited_ms': 0, 'kept_booking': True}
+    model    decide     r0 a2     9419 +    994  {'status': 200, 'prompt_tokens': 1892, 'completion_tokens': 214}
+    limiter  draft      r1 a1    10414 +   3621  {'redeemed_hold': True, 'refused': True, 'error': 'context canceled'}
+    local    reply      r0 a0    14035 +      0  {'status': 'timeout'}
+    request  request    r0 a0        0 +  14035  {'status': 'timeout', 'decision': 'answer', 'setting': 's256-ts-k5', 'given_up': True, 'tokens_in': 2239, 'tokens_out': 298, 'error': 'the person gave up waiting (while: context canceled)'}
+
+  -- retries off 076
+    queue    admit      r0 a0        0 +      0  {}
+    limiter  understand r0 a1        0 +      0  {'need_tokens': 456, 'waited_ms': 0}
+    model    understand r0 a1        0 +    319  {'status': 200, 'prompt_tokens': 347, 'completion_tokens': 84}
+    tool     retrieve   r0 a1      320 +    187  {'setting': 's512-ts-k5'}
+    local    policy     r0 a0      506 +      0  {'need_tokens': 4794, 'wait_ms': 11800, 'decision': 'fits', 'setting': 's512-ts-k5'}
+    limiter  decide     r0 a1      506 +      0  {'need_tokens': 2425, 'waited_ms': 0, 'hold_for': 'draft'}
+    model    decide     r0 a1      506 +      1  {'status': 503, 'error_class': 'server_error', 'error': 'Service Unavailable'}
+    local    reply      r0 a0      508 +      0  {'status': 'error'}
+    request  request    r0 a0        0 +    508  {'status': 'error', 'decision': '', 'setting': 's512-ts-k5', 'given_up': False, 'tokens_in': 347, 'tokens_out': 84, 'error': 'decide: server_error (HTTP 503, 1 attempt(s)): Service Unavailable'}
+
+== 079: time by cause (ms), retries on / off / difference
+  own retries                       0        0       +0
+  limiter, first attempts       22871    21161    +1711
+  policy and retrieval            123      248     -125
+  model calls                    1606     1866     -260
+  other                             0        1       -1
+  total                         24601    23276    +1325
+
+  -- retries on 079
+    queue    admit      r0 a0        0 +      0  {}
+    limiter  understand r0 a1        0 +      0  {'need_tokens': 482, 'waited_ms': 0}
+    model    understand r0 a1        0 +    550  {'status': 200, 'prompt_tokens': 345, 'completion_tokens': 97}
+    tool     retrieve   r0 a1      550 +    123  {'setting': 's512-ts-k5'}
+    local    policy     r0 a0      673 +      0  {'need_tokens': 5267, 'wait_ms': 23388, 'decision': 'fits', 'setting': 's512-ts-k5'}
+    limiter  decide     r0 a1      673 +   3648  {'need_tokens': 2635, 'waited_ms': 3648.108, 'reason': 'tpm', 'hold_for': 'draft'}
+    model    decide     r0 a1     4321 +    519  {'status': 200, 'prompt_tokens': 2140, 'completion_tokens': 124}
+    limiter  draft      r1 a1     4840 +  19223  {'need_tokens': 824, 'waited_ms': 19220.809, 'reason': 'tpm', 'redeemed_hold': True}
+    model    draft      r1 a1    24063 +    538  {'status': 200, 'error_class': 'transport', 'cut_by_give_up': True, 'error': 'read stream: the person gave up waiting'}
+    local    reply      r0 a0    24601 +      0  {'status': 'timeout'}
+    request  request    r0 a0        0 +  24601  {'status': 'timeout', 'decision': 'answer', 'setting': 's512-ts-k5', 'given_up': True, 'tokens_in': 2485, 'tokens_out': 221, 'error': 'the person gave up waiting (while: draft: transport (HTTP 200, 1 attempt(s)): read stream: the person gave up '}
+
+  -- retries off 079
+    queue    admit      r0 a0        0 +      0  {}
+    limiter  understand r0 a1        0 +      0  {'need_tokens': 478, 'waited_ms': 0}
+    model    understand r0 a1        0 +    553  {'status': 200, 'prompt_tokens': 345, 'completion_tokens': 97}
+    tool     retrieve   r0 a1      554 +    123  {'setting': 's512-ts-k5'}
+    local    policy     r0 a0      677 +      0  {'need_tokens': 5169, 'wait_ms': 28814, 'decision': 'does not fit', 'setting': 's512-ts-k5'}
+    tool     retrieve   r0 a1      677 +    125  {'setting': 's256-ts-k5'}
+    local    policy     r0 a0      802 +      0  {'need_tokens': 4230, 'wait_ms': 21646, 'decision': 'fits', 'setting': 's256-ts-k5'}
+    limiter  decide     r0 a1      802 +   5418  {'need_tokens': 2066, 'waited_ms': 5416.96, 'reason': 'tpm', 'hold_for': 'draft'}
+    model    decide     r0 a1     6219 +    487  {'status': 200, 'prompt_tokens': 1825, 'completion_tokens': 115}
+    limiter  draft      r1 a1     6706 +  15743  {'need_tokens': 790, 'waited_ms': 15742.587, 'reason': 'tpm', 'redeemed_hold': True}
+    model    draft      r1 a1    22449 +    594  {'status': 200, 'prompt_tokens': 656, 'completion_tokens': 34}
+    local    check      r1 a0    23043 +      1  {}
+    limiter  verify     r1 a1    23044 +      0  {'need_tokens': 1945, 'waited_ms': 0}
+    model    verify     r1 a1    23044 +    233  {'status': 200, 'prompt_tokens': 1619, 'completion_tokens': 52}
+    local    reply      r0 a0    23276 +      0  {'status': 'ok'}
+    request  request    r0 a0        0 +  23276  {'status': 'ok', 'decision': 'answer', 'setting': 's256-ts-k5', 'given_up': False, 'tokens_in': 4445, 'tokens_out': 298}
+079: booked decide 2635 + draft hold 2632 = 5267 tokens with 2,149 in the bucket. Decide's turn came after 3.65 s, draft's would have after 23.39 s; it spent 22.87 s in the 120b limiter before the request ended.
+Bucket deficit when it booked: 5,851 tokens of other requests' bookings not yet refilled.
+
+decide's wait: 3.65 s = refilling the oldest 486 tokens of the deficit:
+  072 decide        227 tokens  (booked  61.1 s before)
+  073 decide        259 tokens  (booked  52.4 s before)
+  behind other requests' retries: 0.00 s (0%); behind their first attempts: 3.65 s
+
+all its time in the 120b limiter: 22.87 s = refilling the oldest 3,050 tokens of the deficit:
+  072 decide        227 tokens  (booked  61.1 s before)
+  073 decide       1930 tokens  (booked  52.4 s before)
+  075 decide        892 tokens  RETRY-CAUSED  (booked  34.9 s before)
+  behind other requests' retries: 6.69 s (29%); behind their first attempts: 16.18 s

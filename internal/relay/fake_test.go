@@ -26,6 +26,7 @@ type fakeCall struct {
 	Step, Model string
 	StepN       int    // 1 for the first call to this step, 2 for the second...
 	User        string // the last user message
+	ReplayKey   string // the X-Standin-Replay-Key header, if any
 }
 
 // fakeReply is what the fake sends back. Status 0 or 200 streams Content.
@@ -38,6 +39,7 @@ type fakeReply struct {
 	StallAfter int           // pause after this many content pieces...
 	Stall      time.Duration // ...for this long
 	Finish     string        // default "stop"
+	DropAfter  int           // close the connection after this many content pieces (0: never)
 }
 
 // fakeLLM imitates Groq's streaming chat endpoint closely enough for the
@@ -100,7 +102,7 @@ func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		chars += len(m.Content)
 	}
 	f.mu.Lock()
-	c := fakeCall{Step: step, Model: body.Model, User: body.Messages[len(body.Messages)-1].Content}
+	c := fakeCall{Step: step, Model: body.Model, User: body.Messages[len(body.Messages)-1].Content, ReplayKey: r.Header.Get(ReplayKeyHeader)}
 	for _, prev := range f.calls {
 		if prev.Step == step {
 			c.StepN++
@@ -147,6 +149,9 @@ func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for i, p := range pieces {
 		if rep.StallAfter > 0 && i == rep.StallAfter && !wait(rep.Stall) {
 			return
+		}
+		if rep.DropAfter > 0 && i == rep.DropAfter {
+			panic(http.ErrAbortHandler) // the connection closes mid-stream
 		}
 		b, _ := json.Marshal(p)
 		send(`{"choices":[{"index":0,"delta":{"content":` + string(b) + `}}]}`)

@@ -153,3 +153,38 @@ Rerun of Q01 and Q12 at s512-ts-k5 after both changes (`data/runs/smoke-after/`)
 - eval-steady-20261111T100533-036 (Q12, s512-ts-k5), scope **latency**. It was scheduled at 15:53:03 IST and sent 6.6 s late on resume. Its answer and grade stand (refused_wrongly), but its timing is left out of the Table 3 percentiles.
 
 Runs now ask Windows to stay awake (SetThreadExecutionState). Each request also records its send lag (actual send minus scheduled arrival) as a span, and the run summary flags any lag over 1 s.
+
+## Limit policy (2026-11-11)
+
+Written in `docs/policy.md` and set in `config/relay.json` (`degrade`). Before decide, the pipeline checks whether the wait on 120b's per-minute budget for both of its calls (decide, and draft, which carries the same passages), plus a 3.5 s reserve for the rest of the request, fits before the 30 s deadline.
+- **Delayed** if it fits: the request waits in the limiter.
+- **Weaker answer** if s512-ts-k5's context doesn't fit but s256-ts-k5's would: the request is answered from s256-ts-k5 and flagged `degraded` in results.csv and the trace.
+- **Dropped** if neither fits: `rate_limited` at once, with a reply saying when to try again, instead of waiting out the deadline.
+- **Daily budget gone:** no model call, `rate_limited`, and a reply saying the day's budget is used up and when it comes back, timed from the limiter's state.
+
+The Table 3 numbers behind the fallback (eval-steady, 20 questions per setting):
+- s512-ts-k5: 75.0% correct and cited, 0.0% wrong, 5,896 tokens per answer.
+- s256-ts-k5: 65.0% correct, 5.0% wrong, 4,250 tokens per answer (28% fewer).
+- s512-ts-k3: 60.0% correct, 10.0% wrong, 4,142 tokens per answer.
+
+s256-ts-k5 costs about the same as s512-ts-k3 but is wrong half as often, so it's the fallback. Degrading trades 10 points of correct answers for getting an answer at all when the 120b budget is short.
+
+The 3.5 s reserve is the p90 of decide-start-to-reply over the 45 answered eval-steady requests (p50 2,162 ms). The policy also applies to eval runs at s512-ts-k5, but the eval's 30 s spacing never made a request wait, and any degraded row would be flagged.
+
+**Draft's tokens are held from the start.** The first version checked decide alone. In the load smoke runs, 15 requests across the overload, burst, halved and fault scenarios passed that check, waited up to 20 s, and spent decide's tokens. Their drafts then queued behind the decides of requests that had arrived in the meantime, and they were refused at 17 to 27 s with nothing to show (for example, overload-20261111T133554-005: decide waited 19.9 s, then draft's turn was 26.6 s away). Now the check counts decide and draft together. When decide is admitted, the limiter books draft's tokens right behind it in the same instant (a hold), and the first draft redeems that hold, so later arrivals queue behind both. A request that can't get both calls in before the deadline is degraded or dropped before it spends any 120b tokens. If decide refuses, the hold is returned. Retries and the second draft round still queue normally.
+
+## Before the full load runs (2026-11-11)
+
+- **Retries keep their booking when the provider charged nothing.** After a per-minute 429 or a 5xx answered before any stream, the retry reuses the call's booking and waits only for retry-after or the backoff. Before, it booked again behind every request that had arrived since. In the overload smoke, that refused a retry whose 429 asked for 343 ms, because its next turn was 10.8 s away. A stream that had started was charged, so its retry books again.
+- **The prompt-token estimate is learned per model and step**, not per model. Measured on the smoke traces (real prompt tokens per chars/4 estimate, median per call): understand 1.20, verify 0.96, decide 0.97, draft 1.03. So the split matters most for 20b, where understand and verify share a budget. For draft's prompt, the per-step ratio is better centered than the shared one (median error +1.4% against −3.2%, simulated on the same 35 calls) and books too few less often (16 of 35 against 24). The tails don't improve (worst about −40% either way), because they come from the question, not the step: Q06's prompts run 1.3 to 1.75 real tokens per estimated one, and Q10's draft 1.42. That is what left overload smoke request 010's draft 46 tokens short: a shared ratio near 0.98 against Q10's 1.42.
+- **Patience is an assumption, not a measurement.** Each simulated person in the load runs waits a time drawn uniformly from 5 to 30 s after arrival, then leaves. The brief says people give up sooner than expected; nothing in this project measured how soon. 30 s is the request deadline, so nobody outwaits it. The draws are seeded per scenario, and the two retry runs share a seed, so they get the same people. Leaving cancels the request as a disconnect would: waiting bookings and draft's hold go back, a call in flight stays charged, and the request ends as `timeout` with `given_up` in the trace.
+- **The budget reply gives the wait from now as well as the clock time:** "…able to answer again in about 49 minutes (after 14:24 UTC)."
+- **The calibration comparison's per-request row drops the stand-in's twin of #036** (Q12 at s512-ts-k5, kept out of timing on the real side), so both sides time the same 59 requests.
+
+## After the first full load run was stopped (2026-11-12)
+
+The first full run was stopped at about 38 minutes because the machine ran low on memory. Its outputs are kept in `data/runs/load/attempt1-killed/`. Four changes before the rerun:
+- **Daily limit off in steady, burst and halved; on in daily, overload and the retry pair.** With it on, 120b's 200,000 tokens a day last about 57 requests at about 3,501 tokens each. Steady hit it at request 059, about 36 minutes in, and those scenarios are about the per-minute limits.
+- **"Per-minute limit halved" now halves only the per-minute limits.** `limit_scale` used to multiply every limit, so halved also halved the daily budget: 19 of its 21 rate-limited replies were budget replies, from request 044 on. Now it scales RPM and TPM and their refill, and leaves RPD and TPD alone.
+- **The retry pair is a real pair.** The stand-in drew faults and timing samples from one shared random stream in call order, so the first retry shifted every later draw (28 503s with retries against 16 without), and concurrency did too. Now each call's numbers come from a hash of (seed, request index, step, round, attempt). The pipeline adds the request index to the replay key, so the same call gets the same draws in both runs, and only the retries differ.
+- **A memory line a minute** in the load runner, also written to `memory.log`. Each line has the runner's Go heap and sys, the machine's free physical memory, and the retrieval processes running (separate Python processes the Go numbers don't include). Each summary also gives the peak while that scenario ran.

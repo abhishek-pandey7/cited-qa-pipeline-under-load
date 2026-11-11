@@ -37,6 +37,7 @@ import (
 	"strings"
 	"time"
 
+	"the-relay/internal/awake"
 	"the-relay/internal/groq"
 	"the-relay/internal/relay"
 )
@@ -48,7 +49,7 @@ type options struct {
 	ledger                           string
 	interval                         time.Duration
 	allowReal, dryRun, resume        bool
-	stopOnDaily                      bool
+	stopOnDaily, retries             bool
 }
 
 func main() {
@@ -69,6 +70,7 @@ func main() {
 	flag.BoolVar(&o.dryRun, "dry-run", false, "print the plan and projection; no model calls")
 	flag.BoolVar(&o.resume, "resume", false, "skip (scenario, question, setting) triples already in results.csv")
 	flag.BoolVar(&o.stopOnDaily, "stop-on-daily", true, "stop at the first daily-limit 429 and don't record the requests it cut short")
+	flag.BoolVar(&o.retries, "retries", true, "retry failed model calls and tool runs (docs/policy.md); false sends each once")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -106,6 +108,9 @@ func run(ctx context.Context, out io.Writer, o options) error {
 	}
 	if o.cache != "" {
 		cfg.Cache.Mode = o.cache
+	}
+	if !o.retries {
+		cfg.MaxAttempts, cfg.Retrieval.MaxAttempts = 1, 1
 	}
 	names := []string{cfg.RetrievalSetting}
 	if o.settings != "" {
@@ -148,6 +153,16 @@ func run(ctx context.Context, out io.Writer, o options) error {
 			pipes[s.Name] = base.ForSetting(s, tools[s.Name])
 		}
 	}
+	if d := cfg.Degrade; d.To != "" {
+		fs, err := relay.ParseSetting(d.To, cfg.Retrieval.IndexRoot)
+		if err != nil {
+			return fmt.Errorf("degrade.to: %w", err)
+		}
+		fb := &relay.ToolRetriever{Command: cfg.Retrieval.Command, Setting: fs}
+		for _, p := range pipes {
+			p.WithFallback(fs, fb)
+		}
+	}
 	var jobs []relay.Job
 	for _, q := range qs {
 		for _, s := range settings {
@@ -187,7 +202,7 @@ func run(ctx context.Context, out io.Writer, o options) error {
 	if err != nil {
 		return err
 	}
-	if release, err := keepAwake(); err != nil {
+	if release, err := awake.KeepAwake(); err != nil {
 		fmt.Fprintf(out, "WARNING: could not keep the machine awake (%v); a sleep would show up as send lag.\n", err)
 	} else {
 		defer release()
@@ -258,8 +273,11 @@ func printPlan(out io.Writer, cfg *relay.Config, o options, source string, setti
 		fmt.Fprintf(out, "  %-10s %-22s max_completion_tokens %4d, effort %-6s timeouts first %v, stall %v, total %v\n",
 			s, cfg.Models.For(s), cfg.Steps[s].MaxCompletionTokens, cfg.Steps[s].ReasoningEffort, f, st, t)
 	}
-	fmt.Fprintf(out, "Deadline %v per request; tool timeout %v x %d attempts; cache %s; stop at a daily 429: %v; outputs in %s\n",
-		cfg.Deadline(), cfg.ToolTimeout(), cfg.Retrieval.MaxAttempts, cfg.Cache.Mode, o.stopOnDaily, cfg.OutDir)
+	fmt.Fprintf(out, "Deadline %v per request; tool timeout %v x %d attempts; model calls up to %d attempts; cache %s; stop at a daily 429: %v; outputs in %s\n",
+		cfg.Deadline(), cfg.ToolTimeout(), cfg.Retrieval.MaxAttempts, cfg.MaxAttempts, cfg.Cache.Mode, o.stopOnDaily, cfg.OutDir)
+	if d := cfg.Degrade; d.On() {
+		fmt.Fprintf(out, "Limit policy: before decide, wait + %d ms reserve must fit the deadline; %s falls back to %s; otherwise refuse at once.\n", d.ReserveMS, d.From, d.To)
+	}
 }
 
 // lateSends lists the requests sent more than limit after their scheduled arrival.

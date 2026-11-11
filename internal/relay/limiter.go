@@ -48,8 +48,9 @@ type budget struct {
 	dailyUntil   time.Time
 	dailyKind    string
 
-	ratio   float64            // real prompt tokens per chars/4 estimate; 0 = not seen yet
-	outMean map[string]float64 // completion tokens per step, learned
+	ratio     float64            // real prompt tokens per chars/4 estimate, all steps; 0 = not seen yet
+	stepRatio map[string]float64 // the same per step: steps' prompts differ in shape (JSON, passages)
+	outMean   map[string]float64 // completion tokens per step, learned
 }
 
 // Grant is one admitted call.
@@ -62,6 +63,9 @@ type Grant struct {
 	take        float64
 	slot        time.Time
 	hasSlot     bool
+	held        bool      // a hold: tokens booked for a later call, not yet sent
+	PromptRatio float64   // the real/estimate prompt ratio Need used
+	ready       time.Time // a hold's turn: when the debt through its tokens is repaid
 }
 
 // DailyBudgetError: the model's daily budget is spent until Until.
@@ -113,13 +117,23 @@ func SleepCtx(ctx context.Context, d time.Duration) error {
 func (l *Limiter) budgetLocked(model string) *budget {
 	b, ok := l.models[model]
 	if !ok {
-		b = &budget{outMean: map[string]float64{}}
+		b = &budget{outMean: map[string]float64{}, stepRatio: map[string]float64{}}
 		l.models[model] = b
 	}
 	return b
 }
 
 func (b *budget) rate() float64 { return float64(b.tokLimit) / 60 }
+
+func (b *budget) promptRatio(step string) float64 {
+	if r := b.stepRatio[step]; r > 0 {
+		return r
+	}
+	if b.ratio > 0 {
+		return b.ratio
+	}
+	return 1
+}
 
 func (b *budget) refill(now time.Time) {
 	if b.tokLimit <= 0 {
@@ -131,14 +145,12 @@ func (b *budget) refill(now time.Time) {
 	b.levelAt = now
 }
 
-// need estimates a call's tokens: its prompt at the learned real/estimate
-// ratio (1 until a usage report arrives, which overestimates), plus the
-// step's learned completion size (max_completion_tokens until seen).
+// need estimates a call's tokens: its prompt at the step's learned
+// real/estimate ratio (the model's over all steps until the step has a usage
+// report, and 1 before any), plus the step's learned completion size
+// (max_completion_tokens until seen).
 func (b *budget) need(step string, promptEst, maxOut int) int {
-	ratio := b.ratio
-	if ratio == 0 {
-		ratio = 1
-	}
+	ratio := b.promptRatio(step)
 	out, ok := b.outMean[step]
 	if !ok {
 		out = float64(maxOut)
@@ -149,62 +161,172 @@ func (b *budget) need(step string, promptEst, maxOut int) int {
 // Acquire waits until the model's budgets admit a call, or fails at once if
 // the daily budget is spent or the wait would pass ctx's deadline.
 func (l *Limiter) Acquire(ctx context.Context, model, step string, promptEst, maxOut int) (*Grant, error) {
+	g, _, err := l.acquire(ctx, model, step, promptEst, maxOut, nil)
+	return g, err
+}
+
+// HoldSpec describes a later call of the same request whose tokens are booked
+// together with this one.
+type HoldSpec struct {
+	Step              string
+	PromptEst, MaxOut int
+}
+
+// AcquireHolding is Acquire, plus a hold for a later call on the same model:
+// its tokens are booked right behind this call's, in the same instant, so
+// calls that arrive in between queue behind both. It fails at once if the
+// held call's turn would come after the deadline. The hold is redeemed with
+// AcquireHeld, or returned with Release; it is nil while the model's
+// per-minute token limit is unknown.
+func (l *Limiter) AcquireHolding(ctx context.Context, model, step string, promptEst, maxOut int, hs HoldSpec) (*Grant, *Grant, error) {
+	return l.acquire(ctx, model, step, promptEst, maxOut, &hs)
+}
+
+func (l *Limiter) acquire(ctx context.Context, model, step string, promptEst, maxOut int, hs *HoldSpec) (*Grant, *Grant, error) {
 	l.mu.Lock()
 	b := l.budgetLocked(model)
 	now := l.now()
 	if now.Before(b.dailyUntil) {
 		l.mu.Unlock()
-		return nil, &DailyBudgetError{Model: model, Kind: b.dailyKind, Until: b.dailyUntil}
+		return nil, nil, &DailyBudgetError{Model: model, Kind: b.dailyKind, Until: b.dailyUntil}
 	}
-	g := &Grant{Model: model, Step: step, promptEst: promptEst, Need: b.need(step, promptEst, maxOut)}
+	g := &Grant{Model: model, Step: step, promptEst: promptEst, Need: b.need(step, promptEst, maxOut), PromptRatio: b.promptRatio(step)}
 	var wait time.Duration
 	if d := b.blockedUntil.Sub(now); d > wait {
 		wait, g.Reason = d, "retry-after"
 	}
 	if b.tokLimit > 0 {
 		b.refill(now)
-		// A call bigger than the whole bucket waits for a full bucket, not
-		// forever; the provider then decides (a 413 if it can never fit).
-		g.take = float64(min(g.Need, b.tokLimit))
-		b.level -= g.take
-		b.outstanding += g.take
-		if b.level < 0 {
-			if d := time.Duration(-b.level / b.rate() * float64(time.Second)); d > wait {
-				wait, g.Reason = d, "tpm"
-			}
+		if d := b.debitLocked(g); d > wait {
+			wait, g.Reason = d, "tpm"
 		}
 	}
-	if b.rpm > 0 {
-		cut := now.Add(-time.Minute)
-		b.sends = slices.DeleteFunc(b.sends, func(t time.Time) bool { return !t.After(cut) })
-		slot := now.Add(wait)
-		if n := len(b.sends); n >= b.rpm {
-			if earliest := b.sends[n-b.rpm].Add(time.Minute); earliest.After(slot) {
-				slot = earliest
-				wait, g.Reason = slot.Sub(now), "rpm"
-			}
+	wait = b.bookSlotLocked(now, wait, g)
+	var h *Grant
+	last, lastReason := wait, g.Reason
+	if hs != nil && b.tokLimit > 0 {
+		h = &Grant{Model: model, Step: hs.Step, promptEst: hs.PromptEst, Need: b.need(hs.Step, hs.PromptEst, hs.MaxOut), held: true,
+			PromptRatio: b.promptRatio(hs.Step)}
+		h.ready = now.Add(max(wait, b.debitLocked(h)))
+		if d := h.ready.Sub(now); d > last {
+			last, lastReason = d, "tpm"
 		}
-		i, _ := slices.BinarySearchFunc(b.sends, slot, func(a, t time.Time) int { return a.Compare(t) })
-		b.sends = slices.Insert(b.sends, i, slot)
-		g.slot, g.hasSlot = slot, true
 	}
-	if dl, ok := ctx.Deadline(); ok && now.Add(wait).After(dl) {
+	if dl, ok := ctx.Deadline(); ok && now.Add(last).After(dl) {
 		l.refundLocked(b, g)
+		if h != nil {
+			l.refundLocked(b, h)
+		}
 		l.mu.Unlock()
-		return nil, &LimitWaitError{Model: model, Reason: g.Reason, Wait: wait}
+		return nil, nil, &LimitWaitError{Model: model, Reason: lastReason, Wait: last}
 	}
 	l.mu.Unlock()
 
+	if err := l.sleepFor(ctx, b, wait, g, h); err != nil {
+		return nil, nil, err
+	}
+	return g, h, nil
+}
+
+// AcquireHeld redeems a hold for the call it was made for. Its tokens were
+// booked when the hold was made, so it waits only for the hold's turn (and
+// any retry-after or per-minute request slot), not behind calls booked
+// since. The booking is corrected to the call's estimate now: a smaller one
+// gives tokens back, a larger one waits for the extra. On any error the hold
+// is returned.
+func (l *Limiter) AcquireHeld(ctx context.Context, h *Grant, promptEst, maxOut int) (*Grant, error) {
+	l.mu.Lock()
+	b := l.budgetLocked(h.Model)
+	now := l.now()
+	if now.Before(b.dailyUntil) {
+		l.refundLocked(b, h)
+		l.mu.Unlock()
+		return nil, &DailyBudgetError{Model: h.Model, Kind: b.dailyKind, Until: b.dailyUntil}
+	}
+	h.held, h.promptEst = false, promptEst
+	h.Need, h.PromptRatio = b.need(h.Step, promptEst, maxOut), b.promptRatio(h.Step)
+	var wait time.Duration
+	if d := h.ready.Sub(now); d > 0 {
+		wait, h.Reason = d, "tpm"
+	}
+	if b.tokLimit > 0 {
+		b.refill(now)
+		extra := float64(min(h.Need, b.tokLimit)) - h.take
+		b.level -= extra
+		b.outstanding += extra
+		h.take += extra
+		if extra > 0 {
+			wait += time.Duration(extra / b.rate() * float64(time.Second))
+			h.Reason = "tpm"
+		}
+	}
+	if d := b.blockedUntil.Sub(now); d > wait {
+		wait, h.Reason = d, "retry-after"
+	}
+	wait = b.bookSlotLocked(now, wait, h)
+	if dl, ok := ctx.Deadline(); ok && now.Add(wait).After(dl) {
+		l.refundLocked(b, h)
+		l.mu.Unlock()
+		return nil, &LimitWaitError{Model: h.Model, Reason: h.Reason, Wait: wait}
+	}
+	l.mu.Unlock()
+
+	if err := l.sleepFor(ctx, b, wait, h, nil); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+// debitLocked takes g's tokens from the bucket and returns how long until
+// the debt through them is repaid. A call bigger than the whole bucket waits
+// for a full bucket, not forever; the provider then decides (a 413 if it can
+// never fit).
+func (b *budget) debitLocked(g *Grant) time.Duration {
+	g.take = float64(min(g.Need, b.tokLimit))
+	b.level -= g.take
+	b.outstanding += g.take
+	if b.level < 0 {
+		return time.Duration(-b.level / b.rate() * float64(time.Second))
+	}
+	return 0
+}
+
+// bookSlotLocked books g's send in the per-minute request window, if that
+// limit is known, and returns the wait including it.
+func (b *budget) bookSlotLocked(now time.Time, wait time.Duration, g *Grant) time.Duration {
+	if b.rpm <= 0 {
+		return wait
+	}
+	cut := now.Add(-time.Minute)
+	b.sends = slices.DeleteFunc(b.sends, func(t time.Time) bool { return !t.After(cut) })
+	slot := now.Add(wait)
+	if n := len(b.sends); n >= b.rpm {
+		if earliest := b.sends[n-b.rpm].Add(time.Minute); earliest.After(slot) {
+			slot = earliest
+			wait, g.Reason = slot.Sub(now), "rpm"
+		}
+	}
+	i, _ := slices.BinarySearchFunc(b.sends, slot, func(a, t time.Time) int { return a.Compare(t) })
+	b.sends = slices.Insert(b.sends, i, slot)
+	g.slot, g.hasSlot = slot, true
+	return wait
+}
+
+// sleepFor waits, and on cancellation returns g's booking (and the hold's).
+func (l *Limiter) sleepFor(ctx context.Context, b *budget, wait time.Duration, g, h *Grant) error {
 	if wait > 0 {
 		if err := l.sleep(ctx, wait); err != nil {
 			l.mu.Lock()
 			l.refundLocked(b, g)
+			if h != nil {
+				l.refundLocked(b, h)
+			}
 			l.mu.Unlock()
-			return nil, err
+			return err
 		}
 	}
 	g.Waited = wait
-	return g, nil
+	return nil
 }
 
 func (l *Limiter) refundLocked(b *budget, g *Grant) {
@@ -228,7 +350,47 @@ var (
 )
 
 // Observe updates the model's budgets from a call's response.
-func (l *Limiter) Observe(g *Grant, rec *groq.Record) {
+func (l *Limiter) Observe(g *Grant, rec *groq.Record) { l.observe(g, rec, false) }
+
+// ObserveKeep learns from a response the provider charged nothing for (a
+// per-minute 429, or a 5xx before any stream) without settling the call's
+// booking: its tokens stay booked where they were, for the retry to reuse
+// with Reuse. If there is no retry, Release returns them.
+func (l *Limiter) ObserveKeep(g *Grant, rec *groq.Record) { l.observe(g, rec, true) }
+
+// Reuse readies a kept booking for its retry. The tokens stay booked where
+// they were, so the retry waits only for a retry-after still in force and a
+// per-minute request slot, never behind calls booked since. On any error the
+// booking is returned.
+func (l *Limiter) Reuse(ctx context.Context, g *Grant) (*Grant, error) {
+	l.mu.Lock()
+	b := l.budgetLocked(g.Model)
+	now := l.now()
+	g.hasSlot = false // the first send used its slot; it stays in the window
+	if now.Before(b.dailyUntil) {
+		l.refundLocked(b, g)
+		l.mu.Unlock()
+		return nil, &DailyBudgetError{Model: g.Model, Kind: b.dailyKind, Until: b.dailyUntil}
+	}
+	var wait time.Duration
+	g.Reason, g.Waited = "", 0
+	if d := b.blockedUntil.Sub(now); d > 0 {
+		wait, g.Reason = d, "retry-after"
+	}
+	wait = b.bookSlotLocked(now, wait, g)
+	if dl, ok := ctx.Deadline(); ok && now.Add(wait).After(dl) {
+		l.refundLocked(b, g)
+		l.mu.Unlock()
+		return nil, &LimitWaitError{Model: g.Model, Reason: g.Reason, Wait: wait}
+	}
+	l.mu.Unlock()
+	if err := l.sleepFor(ctx, b, wait, g, nil); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+func (l *Limiter) observe(g *Grant, rec *groq.Record, keep bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	b := l.budgetLocked(g.Model)
@@ -238,6 +400,9 @@ func (l *Limiter) Observe(g *Grant, rec *groq.Record) {
 
 	// Settle this call's reservation against what it really used.
 	took := g.take
+	if keep {
+		took = 0
+	}
 	if took > 0 {
 		b.refill(now)
 		b.outstanding -= took
@@ -255,7 +420,9 @@ func (l *Limiter) Observe(g *Grant, rec *groq.Record) {
 	}
 	if hasUsage {
 		if g.promptEst > 0 && usage.PromptTokens > 0 {
-			b.ratio = ewma(b.ratio, float64(usage.PromptTokens)/float64(g.promptEst))
+			r := float64(usage.PromptTokens) / float64(g.promptEst)
+			b.ratio = ewma(b.ratio, r)
+			b.stepRatio[g.Step] = ewma(b.stepRatio[g.Step], r)
 		}
 		if rec.Status == http.StatusOK {
 			b.outMean[g.Step] = ewma(b.outMean[g.Step], float64(usage.CompletionTokens))
@@ -332,6 +499,51 @@ func tryAgainIn(rec *groq.Record) time.Duration {
 	return 0
 }
 
+// Need is the tokens a call is expected to use, as Acquire would count them.
+func (l *Limiter) Need(model, step string, promptEst, maxOut int) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.budgetLocked(model).need(step, promptEst, maxOut)
+}
+
+// Wait is how long calls needing these tokens, booked together, would wait
+// in Acquire right now for the last of them (retry-after, tokens per minute,
+// requests per minute), without reserving anything. It returns a
+// *DailyBudgetError if the daily budget is spent.
+func (l *Limiter) Wait(model string, needs ...int) (time.Duration, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.budgetLocked(model)
+	now := l.now()
+	if now.Before(b.dailyUntil) {
+		return 0, &DailyBudgetError{Model: model, Kind: b.dailyKind, Until: b.dailyUntil}
+	}
+	wait := max(b.blockedUntil.Sub(now), 0)
+	if b.tokLimit > 0 {
+		b.refill(now)
+		short := -b.level
+		for _, n := range needs {
+			short += float64(min(n, b.tokLimit)) // each call is capped at a full bucket, as in Acquire
+		}
+		if short > 0 {
+			wait = max(wait, time.Duration(short/b.rate()*float64(time.Second)))
+		}
+	}
+	if b.rpm > 0 {
+		cut := now.Add(-time.Minute)
+		var live []time.Time
+		for _, t := range b.sends {
+			if t.After(cut) {
+				live = append(live, t)
+			}
+		}
+		if n := len(live); n >= b.rpm {
+			wait = max(wait, live[n-b.rpm].Add(time.Minute).Sub(now))
+		}
+	}
+	return wait, nil
+}
+
 // DailyBlocked returns a *DailyBudgetError if model's daily budget is spent.
 func (l *Limiter) DailyBlocked(model string) error {
 	l.mu.Lock()
@@ -358,6 +570,8 @@ type Snapshot struct {
 	BlockedFor time.Duration
 	DailyFor   time.Duration
 	Ratio      float64
+
+	Outstanding float64 // tokens booked for calls (and holds) not yet observed
 }
 
 func (l *Limiter) Snapshot(model string) Snapshot {
@@ -367,7 +581,8 @@ func (l *Limiter) Snapshot(model string) Snapshot {
 	now := l.now()
 	b.refill(now)
 	return Snapshot{TokLimit: b.tokLimit, Level: b.level, RPM: b.rpm,
-		BlockedFor: max(0, b.blockedUntil.Sub(now)), DailyFor: max(0, b.dailyUntil.Sub(now)), Ratio: b.ratio}
+		BlockedFor: max(0, b.blockedUntil.Sub(now)), DailyFor: max(0, b.dailyUntil.Sub(now)), Ratio: b.ratio,
+		Outstanding: b.outstanding}
 }
 
 func ewma(prev, v float64) float64 {

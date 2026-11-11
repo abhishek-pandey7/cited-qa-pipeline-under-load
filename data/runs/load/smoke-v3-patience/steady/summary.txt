@@ -1,0 +1,3 @@
+steady: 10 requests: ok 10; degraded 0, dropped 0, budget replies 0, given up 0, retries 0, replay misses 0
+    total_ms p50 2931 p95 3818 p99 3818 (ok only: p50 2931 p95 3818); peak in flight 1; ran 5.7 min; max send lag 0.6 ms, max untracked 4.0 ms
+    tokens 63638 (6364 per request, 6364 per ok answer); on requests whose person left: 0 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed

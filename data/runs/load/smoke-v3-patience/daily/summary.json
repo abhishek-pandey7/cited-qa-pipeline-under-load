@@ -1,0 +1,38 @@
+{
+  "budget_replies": 5,
+  "budget_reply": "The assistant has used up today's model budget, so it can't look this up in the papers right now. It will be able to answer again in about 5 minutes (after 15:45 UTC).",
+  "capacity_per_min": 2.3,
+  "degraded": 0,
+  "dropped": 0,
+  "given_up": 0,
+  "given_up_tokens_cut_est": 0,
+  "given_up_tokens_reported": 0,
+  "max_send_lag_ms": 0.7,
+  "max_untracked_ms": 1.1,
+  "name": "daily",
+  "offered_per_min": 1.6,
+  "ok_p50_ms": 3145.7,
+  "ok_p95_ms": 3479.7,
+  "peak_in_flight": 1,
+  "planned_min": 5.6,
+  "ran_min": 5.6,
+  "replay_misses": 0,
+  "requests": 10,
+  "retries": 0,
+  "retries_per_request": 0,
+  "standin_client_closed_tokens": 0,
+  "status": {
+    "ok": 5,
+    "rate_limited": 5
+  },
+  "status_pct": {
+    "ok": 50,
+    "rate_limited": 50
+  },
+  "tokens": 29194,
+  "tokens_per_ok_answer": 5838.8,
+  "tokens_per_request": 2919.4,
+  "total_p50_ms": 746.4,
+  "total_p95_ms": 3479.7,
+  "total_p99_ms": 3479.7
+}

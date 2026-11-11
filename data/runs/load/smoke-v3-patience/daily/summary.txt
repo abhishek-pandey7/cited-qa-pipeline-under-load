@@ -1,0 +1,5 @@
+daily: 10 requests: ok 5, rate_limited 5; degraded 0, dropped 0, budget replies 5, given up 0, retries 0, replay misses 0
+    total_ms p50 746 p95 3480 p99 3480 (ok only: p50 3146 p95 3480); peak in flight 1; ran 5.6 min; max send lag 0.7 ms, max untracked 1.1 ms
+    tokens 29194 (2919 per request, 5839 per ok answer); on requests whose person left: 0 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed
+    stand-in rejections: map[429 TPD:1]
+    budget reply: "The assistant has used up today's model budget, so it can't look this up in the papers right now. It will be able to answer again in about 5 minutes (after 15:45 UTC)."

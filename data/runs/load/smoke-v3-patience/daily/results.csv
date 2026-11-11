@@ -1,0 +1,11 @@
+request_id,scenario,source,start_time,first_token_ms,total_ms,status,retries,tokens_in,tokens_out,retrieval_setting,answer_grade,question_id,draft_first_token_ms,degraded
+daily-20261111T153444-001,daily,stand-in,2026-11-11T15:34:44.028Z,2700.3,2700.3,ok,0,4196,297,s512-ts-k5,not_graded,Q01,2301.9,false
+daily-20261111T153444-002,daily,stand-in,2026-11-11T15:35:21.537Z,3479.7,3479.7,ok,0,4604,326,s512-ts-k5,not_graded,Q02,2884.4,false
+daily-20261111T153444-003,daily,stand-in,2026-11-11T15:35:59.045Z,3145.7,3145.7,ok,0,5129,447,s512-ts-k5,not_graded,Q03,2362.0,false
+daily-20261111T153444-004,daily,stand-in,2026-11-11T15:36:36.554Z,3341.4,3341.4,ok,0,6633,402,s512-ts-k5,not_graded,Q04,2649.5,false
+daily-20261111T153444-005,daily,stand-in,2026-11-11T15:37:14.062Z,2609.0,2609.0,ok,0,6342,279,s512-ts-k5,not_graded,Q05,1946.2,false
+daily-20261111T153444-006,daily,stand-in,2026-11-11T15:37:51.571Z,746.4,746.4,rate_limited,0,384,155,s512-ts-k5,not_graded,Q06,,false
+daily-20261111T153444-007,daily,stand-in,2026-11-11T15:38:29.080Z,0.4,0.4,rate_limited,0,0,0,s512-ts-k5,not_graded,Q07,,false
+daily-20261111T153444-008,daily,stand-in,2026-11-11T15:39:06.588Z,0.3,0.3,rate_limited,0,0,0,s512-ts-k5,not_graded,Q08,,false
+daily-20261111T153444-009,daily,stand-in,2026-11-11T15:39:44.097Z,0.7,0.7,rate_limited,0,0,0,s512-ts-k5,not_graded,Q09,,false
+daily-20261111T153444-010,daily,stand-in,2026-11-11T15:40:21.605Z,0.6,0.6,rate_limited,0,0,0,s512-ts-k5,not_graded,Q10,,false

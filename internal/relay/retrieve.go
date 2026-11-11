@@ -9,8 +9,16 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+// toolRuns counts retrieval tool processes running now, across pipelines.
+var toolRuns atomic.Int64
+
+// ToolRunsInFlight is how many retrieval tool processes are running: each
+// is a separate process whose memory the Go runtime doesn't see.
+func ToolRunsInFlight() int64 { return toolRuns.Load() }
 
 // Chunk is one retrieved piece, as retrieval/bm25.py prints it.
 type Chunk struct {
@@ -67,7 +75,9 @@ func (t *ToolRetriever) Retrieve(ctx context.Context, query string) ([]Chunk, er
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	cmd.WaitDelay = 500 * time.Millisecond // don't hang on pipes after a kill
+	toolRuns.Add(1)
 	err := cmd.Run()
+	toolRuns.Add(-1)
 	if ctx.Err() != nil {
 		return nil, &ToolError{Timeout: errors.Is(ctx.Err(), context.DeadlineExceeded), Msg: ctx.Err().Error()}
 	}

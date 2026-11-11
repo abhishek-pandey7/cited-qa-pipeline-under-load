@@ -18,11 +18,16 @@ type Config struct {
 
 	// LimitsEnabled turns all limits off (for the concurrency sweep).
 	LimitsEnabled bool `json:"limits_enabled"`
-	// LimitScale multiplies every limit: 0.5 is "per-minute limit halved".
+	// LimitScale multiplies the per-minute limits (RPM and TPM, and their
+	// refill) only: 0.5 is the brief's "per-minute limit halved". The daily
+	// budgets (RPD, TPD) are left as they are.
 	LimitScale float64 `json:"limit_scale"`
 	// DailySpent is the fraction of each daily budget (RPD, TPD) already
 	// used when the stand-in starts: 1 is "daily budget exhausted".
 	DailySpent float64 `json:"daily_spent"`
+	// DailyLimitsOff turns RPD and TPD off: never checked or charged, so a
+	// load run measures the per-minute limits alone.
+	DailyLimitsOff bool `json:"daily_limits_off"`
 
 	// PromptTokensFit estimates real prompt tokens from chars/4
 	// (groq.EstimateTokens) when no recording says how many there are.
@@ -33,7 +38,8 @@ type Config struct {
 
 	Faults Faults `json:"faults"`
 
-	ReplayDir     string   `json:"replay_dir"`      // recorded replies (data/cache/real)
+	ReplayTraces  []string `json:"replay_traces"`   // real traces to replay by (question, setting, step, round, attempt)
+	ReplayDir     string   `json:"replay_dir"`      // recorded replies by CacheKey (data/cache/real), the fallback
 	MissLengthsIn []string `json:"miss_lengths_in"` // real calls whose output lengths a miss borrows
 	Seed          int64    `json:"seed"`            // 0: seeded from the clock
 	// TimeScale multiplies every simulated duration; tests use it to run

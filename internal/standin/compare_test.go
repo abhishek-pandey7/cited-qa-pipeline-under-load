@@ -53,7 +53,7 @@ func TestCompareReport(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		"Stand-in replay: 1 calls hit a recording, 1 missed; 1 requests replayed with no miss.",
-		"| decide | 2 / 1 | 400 / 600 / 600 | 410 / 410 / 410 | 500 / 700 / 700 | 520 / 520 / 520 |", // the miss is left out
+		"| decide | 1 / 1 | 400 / 400 / 400 | 410 / 410 / 410 | 500 / 500 / 500 | 520 / 520 / 520 |", // only Q01 replayed fully, so only Q01 on both sides
 		"| all | 2 / 2 | 1000 / 3000 / 3000 | 200 / 1100 / 1100 |",
 		"| fully replayed (same calls as real) | 1 / 1 | 1000 / 1000 / 1000 | 1100 / 1100 / 1100 |",
 	} {

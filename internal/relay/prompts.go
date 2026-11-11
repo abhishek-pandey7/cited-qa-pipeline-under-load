@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"the-relay/internal/groq"
 )
@@ -154,9 +155,12 @@ const (
 )
 
 func replyBusy(wait string) string {
-	return fmt.Sprintf("The assistant is at its usage limit right now and couldn't answer in time. Please try again in about %s.", wait)
+	return fmt.Sprintf("The assistant is at its usage limit right now and couldn't answer in time. Please try again in %s.", wait)
 }
 
-func replyBudgetGone(until string) string {
-	return fmt.Sprintf("The assistant has used up today's model budget, so it can't look this up in the papers right now. It will be able to answer again after %s.", until)
+// replyBudgetGone: wait is humanWait's "about 49 minutes", relative to the
+// moment of the reply; until is the clock time the budget comes back.
+func replyBudgetGone(wait string, until time.Time) string {
+	return fmt.Sprintf("The assistant has used up today's model budget, so it can't look this up in the papers right now. It will be able to answer again in %s (after %s).",
+		wait, until.UTC().Format("15:04 UTC"))
 }

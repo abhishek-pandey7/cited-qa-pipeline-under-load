@@ -1,0 +1,68 @@
+Capacity at s512-ts-k5: 2.29 requests/min, bound by openai/gpt-oss-120b tokens per minute: 8000 / 3501 tokens a request (mean over 20 real requests).
+  openai/gpt-oss-120b: 3501 tokens and 1.85 calls a request
+  openai/gpt-oss-20b: 2395 tokens and 1.85 calls a request
+
+Plans, all at s512-ts-k5, stand-in only, open-loop:
+  steady                      100 requests over   61.9 min, offered 1.60/min against capacity 2.29/min, daily limit off, patience 5-30 s
+    expect: 0.70x capacity: almost all answered at s512-ts-k5, short limiter waits when long requests cluster, no drops
+  burst                       100 requests over   59.0 min, offered 1.68/min against capacity 2.29/min, daily limit off, patience 5-30 s
+    expect: base 0.44x capacity is answered; each burst of 10 arrives at 30/min (13x): the 8,000-token bucket takes about 2, refill about 1 more within the deadline, some degrade to the fallback, the rest are dropped with a try-again reply
+  overload                    100 requests over   14.4 min, offered 6.86/min against capacity 2.29/min, daily limit on, patience 5-30 s
+    expect: 3.0x capacity: about 33% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once
+  halved                      100 requests over   61.9 min, offered 1.60/min against capacity 1.14/min, per-minute limits x0.50, daily limit off, patience 5-30 s
+    expect: 1.4x capacity: about 71% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once
+  daily                       100 requests over   61.9 min, offered 1.60/min against capacity 2.29/min, daily limit on, 12.5% spent at start (50 requests' worth left), patience 5-30 s
+    expect: about the first 50 answered; then the daily 429, and every later request gets the budget reply with no model call
+  overload-faults-retries     100 requests over   14.4 min, offered 6.86/min against capacity 2.29/min, daily limit on, patience 5-30 s
+    expect: 3.0x capacity: about 33% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once; faults: 10% 503s, 5% streams dropped after 5 chunks, retries true
+  overload-faults-noretries   100 requests over   14.4 min, offered 6.86/min against capacity 2.29/min, daily limit on, patience 5-30 s
+    expect: 3.0x capacity: about 33% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once; faults: 10% 503s, 5% streams dropped after 5 chunks, retries false
+
+Running 7 scenario(s) in parallel...
+
+memory 00:14:14: runner heap 1.8 MB, sys 11.6 MB; system free 2094 of 16013 MB (load 86%); retrieval processes 0; running 0 []
+memory 00:15:14: runner heap 16.3 MB, sys 55.4 MB; system free 1715 of 16013 MB (load 89%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:16:19: runner heap 13.7 MB, sys 55.4 MB; system free 1608 of 16013 MB (load 89%); retrieval processes 1; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:17:24: runner heap 15.7 MB, sys 55.7 MB; system free 1891 of 16013 MB (load 88%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:18:29: runner heap 20.2 MB, sys 55.7 MB; system free 1690 of 16013 MB (load 89%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:19:34: runner heap 13.1 MB, sys 55.7 MB; system free 1821 of 16013 MB (load 88%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:20:39: runner heap 16.4 MB, sys 55.7 MB; system free 1839 of 16013 MB (load 88%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:21:44: runner heap 14.7 MB, sys 55.7 MB; system free 2213 of 16013 MB (load 86%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:22:49: runner heap 14.2 MB, sys 55.7 MB; system free 1216 of 16013 MB (load 92%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:23:54: runner heap 25.1 MB, sys 55.7 MB; system free 1916 of 16013 MB (load 88%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:24:54: runner heap 17.8 MB, sys 55.7 MB; system free 1719 of 16013 MB (load 89%); retrieval processes 1; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:25:59: runner heap 14.3 MB, sys 55.7 MB; system free 1282 of 16013 MB (load 91%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:26:59: runner heap 20.5 MB, sys 55.7 MB; system free 1466 of 16013 MB (load 90%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+memory 00:28:04: runner heap 23.4 MB, sys 55.7 MB; system free 3475 of 16013 MB (load 78%); retrieval processes 0; running 7 [burst daily halved overload overload-faults-noretries overload-faults-retries steady]
+overload-faults-retries (daily limit on): 100 requests: given_up 32, ok 24, rate_limited 44; degraded 37, dropped 44, budget replies 0, given up 32, retries 21, replay misses 0
+    total_ms p50 5325 p95 24601 p99 28157 (ok only: p50 10905 p95 25631); peak in flight 3; ran 14.5 min; max send lag 2.9 ms, max untracked 1.9 ms
+    tokens 189715 (1897 per request, 7905 per ok answer); on requests whose person left: 69996 reported + about 9200 cut mid-call; stand-in charged 8504 on streams the client closed
+    memory while it ran (runner, all scenarios running then): peak heap 27.3 MB, sys 55.7 MB; least free system memory 929 MB; up to 2 retrieval processes
+    stand-in rejections: map[429 TPM:1]
+    stand-in faults: map[drop:5 error_503:15]
+overload-faults-noretries (daily limit on): 100 requests: error 7, given_up 29, ok 28, rate_limited 36; degraded 40, dropped 36, budget replies 0, given up 29, retries 0, replay misses 0
+    total_ms p50 5737 p95 23276 p99 27933 (ok only: p50 10438 p95 26614); peak in flight 3; ran 14.6 min; max send lag 10.3 ms, max untracked 5.2 ms
+    tokens 200050 (2000 per request, 7145 per ok answer); on requests whose person left: 48416 reported + about 852 cut mid-call; stand-in charged 751 on streams the client closed
+    memory while it ran (runner, all scenarios running then): peak heap 31.3 MB, sys 55.7 MB; least free system memory 929 MB; up to 2 retrieval processes
+    stand-in faults: map[drop:4 error_503:12]
+overload (daily limit on): 100 requests: given_up 28, ok 28, rate_limited 44; degraded 39, dropped 44, budget replies 0, given up 28, retries 2, replay misses 0
+    total_ms p50 5366 p95 23883 p99 26392 (ok only: p50 11983 p95 26392); peak in flight 3; ran 14.7 min; max send lag 4.4 ms, max untracked 4.2 ms
+    tokens 196982 (1970 per request, 7035 per ok answer); on requests whose person left: 62114 reported + about 4667 cut mid-call; stand-in charged 4616 on streams the client closed
+    memory while it ran (runner, all scenarios running then): peak heap 29.9 MB, sys 55.7 MB; least free system memory 929 MB; up to 2 retrieval processes
+    stand-in rejections: map[429 TPM:2]
+memory 00:29:04: runner heap 26.4 MB, sys 55.7 MB; system free 3628 of 16013 MB (load 77%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:30:04: runner heap 11.2 MB, sys 55.7 MB; system free 3493 of 16013 MB (load 78%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:31:09: runner heap 10.6 MB, sys 55.7 MB; system free 3369 of 16013 MB (load 78%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:32:09: runner heap 11.9 MB, sys 55.7 MB; system free 3738 of 16013 MB (load 76%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:33:09: runner heap 14.8 MB, sys 55.7 MB; system free 3616 of 16013 MB (load 77%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:34:14: runner heap 12.9 MB, sys 55.7 MB; system free 3751 of 16013 MB (load 76%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:35:14: runner heap 15.4 MB, sys 55.7 MB; system free 3714 of 16013 MB (load 76%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:36:19: runner heap 11.5 MB, sys 55.7 MB; system free 3719 of 16013 MB (load 76%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:37:24: runner heap 11.8 MB, sys 55.7 MB; system free 3707 of 16013 MB (load 76%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:38:24: runner heap 13.4 MB, sys 55.7 MB; system free 3469 of 16013 MB (load 78%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:39:24: runner heap 12.3 MB, sys 55.7 MB; system free 3682 of 16013 MB (load 77%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:40:29: runner heap 10.7 MB, sys 55.7 MB; system free 3547 of 16013 MB (load 77%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:41:29: runner heap 16.9 MB, sys 55.7 MB; system free 3565 of 16013 MB (load 77%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:42:34: runner heap 16.0 MB, sys 55.7 MB; system free 3391 of 16013 MB (load 78%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:43:34: runner heap 16.2 MB, sys 55.7 MB; system free 3215 of 16013 MB (load 79%); retrieval processes 0; running 4 [burst daily halved steady]
+memory 00:44:34: runner heap 15.2 MB, sys 55.7 MB; system free 2174 of 16013 MB (load 86%); retrieval processes 0; running 4 [burst daily halved steady]

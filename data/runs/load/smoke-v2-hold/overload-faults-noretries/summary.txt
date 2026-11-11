@@ -1,0 +1,3 @@
+overload-faults-noretries: 10 requests: error 4, ok 2, rate_limited 4; degraded 0, dropped 4, budget replies 0, retries 0, replay misses 0
+    total_ms p50 1196 p95 26071 (ok only: p50 7117 p95 24663); max send lag 4.5 ms, max untracked 1.7 ms
+    stand-in faults: map[drop:1 error_503:4]

@@ -50,8 +50,11 @@ type Config struct {
 	OutDir              string      `json:"out_dir"`
 	// DailyTokens is each model's tokens-per-day budget from the account's
 	// limits page (no header reports it). Only the pre-run projection uses it.
-	DailyTokens map[string]int    `json:"daily_tokens,omitempty"`
-	Notes       map[string]string `json:"notes,omitempty"`
+	DailyTokens map[string]int `json:"daily_tokens,omitempty"`
+	// Degrade is the limit policy (docs/policy.md). Empty: no budget check
+	// before decide, and a wait past the deadline fails in the limiter.
+	Degrade Degrade           `json:"degrade"`
+	Notes   map[string]string `json:"notes,omitempty"`
 }
 
 type Models struct {
@@ -101,6 +104,18 @@ type CacheConfig struct {
 	Mode string `json:"mode"` // readwrite, write or off
 	Dir  string `json:"dir"`
 }
+
+// Degrade: before decide, if the call's wait on the decide model's budget
+// plus ReserveMS doesn't fit the deadline, a request at From retries with
+// To's smaller context (degraded), and if that doesn't fit either, any
+// request is refused at once instead of waiting out its deadline.
+type Degrade struct {
+	From      string `json:"from"`
+	To        string `json:"to"`
+	ReserveMS int    `json:"reserve_ms"`
+}
+
+func (d Degrade) On() bool { return d.ReserveMS > 0 }
 
 // Setting is a parsed retrieval setting such as s512-ts-k5: 512-token
 // pieces, the title+section index fields, the top 5 pieces.
@@ -240,6 +255,9 @@ func (c *Config) Validate() error {
 	}
 	if c.OutDir == "" {
 		bad("out_dir is empty")
+	}
+	if d := c.Degrade; d.ReserveMS < 0 || (d.From != "") != (d.To != "") || (d.From != "" && !settingRe.MatchString(d.From)) || (d.To != "" && !settingRe.MatchString(d.To)) {
+		bad("degrade: from and to are both retrieval settings or both empty, and reserve_ms is not negative")
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(errs, "; "))

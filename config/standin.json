@@ -190,6 +190,7 @@
   "limits_enabled": true,
   "limit_scale": 1,
   "daily_spent": 0,
+  "daily_limits_off": false,
   "prompt_tokens_fit": {
     "intercept": 183.4,
     "slope": 0.8112
@@ -205,6 +206,9 @@
     "slow_rate": 0,
     "slow_gap_ms": 1200
   },
+  "replay_traces": [
+    "data/runs/traces.jsonl"
+  ],
   "replay_dir": "data/cache/real",
   "miss_lengths_in": [
     "data/probe/probe.jsonl"
@@ -213,8 +217,9 @@
   "time_scale": 1,
   "notes": {
     "daily_spent": "Fraction of RPD and TPD already used at start; 1 is the daily-budget-exhausted scenario. 0 = fresh.",
+    "daily_limits_off": "true turns RPD and TPD off (never checked or charged; their headers stay full), so a load run measures the per-minute limits alone. false = as measured.",
     "faults": "All off by default. Nothing like them was seen in the real calls (no 5xx, no dropped stream, no stall), so their rates are scenario knobs, not measurements. error_status 500/503 use Groq's error envelope with HTTP-status wording (no real 5xx body was saved). slow_gap_ms stays under the pipeline's 1500 ms stall timeout, so a slow call succeeds slowly instead of failing.",
-    "limit_scale": "Multiplies every limit and refill rate; 0.5 is the per-minute-limit-halved scenario. 1 = as measured.",
+    "limit_scale": "Multiplies the per-minute limits (RPM and TPM) and their refill only; 0.5 is the brief's per-minute-limit-halved scenario. RPD and TPD are left as they are. 1 = as measured.",
     "limits": "Per model, from the probe (data/probe/probe.jsonl): rpm 30 from the t45 429s (\"(RPM): Limit 30\", #79, #84, #86); tpm 8000 from x-ratelimit-limit-tokens and the #91 413 (\"Limit 8000\"); rpd 1000 from x-ratelimit-limit-requests; tpd 200000 from the account's limits page (docs/budget.md): no header reports it and it was never hit.",
     "limits.counting": "A request asks for its prompt tokens only: #91's 413 said \"Requested 9556\", the prompt alone (max_completion_tokens 64 not in it), and Test 2 found the output is not reserved up front. The prompt is charged on admission and the output when the stream ends. Rejected requests are charged nothing: #91's 413 left 8000 tokens and 1000 requests, and #79's 429 left remaining-requests at 947, as the 200 before it had. Prompt tokens are the recording's usage.prompt_tokens on a replay hit, else prompt_tokens_fit.",
     "limits.refill": "Every limit is a bucket that refills continuously. Measured for three: x-ratelimit-reset-tokens = (8000 - remaining)/133.3 per s (#85: 5341 left, \"19.942s\"); x-ratelimit-reset-requests = requests used x 86.4 s (#92: 999 left, \"1m26.4s\"; #79: 947 left, \"1h16m19.2s\"); a burst of 30 got \"try again in 2s\" (one request at 30/min). ASSUMPTION: tokens per day refills the same way (200000 over 24 h); no header shows it.",
@@ -236,7 +241,8 @@
     "models.openai/gpt-oss-20b.timing.headers_after_queue_ms": "median of headers_ms minus queue time over 160 real calls on openai/gpt-oss-20b (data/probe/probe.jsonl 52, data/runs/traces.jsonl 108): 23.9 ms",
     "models.openai/gpt-oss-20b.timing.queue_ms": "x_groq usage.queue_time of 160 real calls on openai/gpt-oss-20b (data/probe/probe.jsonl 52, data/runs/traces.jsonl 108): p0 48.4, p50 315.1, p90 443.1, p100 1662.4 ms; 21 quantiles, sampled by inverse CDF",
     "prompt_tokens_fit": "Least squares of usage.prompt_tokens on chars/4 (groq.EstimateTokens) over 303 real calls (data/runs/traces.jsonl, data/probe/probe.jsonl): real = 183.4 + 0.8112 x chars/4. The probe's Test 3 fit on 28 calls was 55 + 0.7662 x.",
-    "replay_dir": "Recorded real replies (the pipeline's cache, data/cache/real), keyed by relay.CacheKey. Only content, reasoning and token counts are replayed; timing always comes from the model.",
+    "replay_dir": "Recorded real replies (the pipeline's cache, data/cache/real), keyed by relay.CacheKey: the fallback when no replay key matches. Only content, reasoning and token counts are replayed; timing always comes from the model.",
+    "replay_traces": "Replay first by the key the pipeline sends in X-Standin-Replay-Key (question, setting, step, round, attempt), built from the model spans of real requests in these traces; then the same call's first attempt (a retry is the same request, and the real runs had none). This keeps settings apart: understand's request is identical under all three, but Groq answered each differently, and replaying by CacheKey alone left only 27 of 60 requests on their real path. The traces keep content for every step but reasoning text only for decide and verify; the others stream filler of the recorded length.",
     "retry_after_413_s": "#91's 413 carried retry-after: 12 (one observation), although a retry can never succeed.",
     "seed": "0 seeds from the clock; set it to repeat a run's samples.",
     "time_scale": "Multiplies every simulated delay (tests use 0.2); limits refill in real time."

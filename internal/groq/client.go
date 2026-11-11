@@ -56,6 +56,9 @@ type Request struct {
 	// KeepDeltas stores every reasoning and content delta with its time in
 	// Record.Deltas, so a streamed reply can be replayed later. Never sent.
 	KeepDeltas bool
+	// Header holds extra request headers. The pipeline sets one only for the
+	// stand-in (its replay key); a call to Groq carries none.
+	Header map[string]string
 
 	// Copied into the Record for bookkeeping. Never sent.
 	Test   string
@@ -274,6 +277,11 @@ func (c *Client) Stream(ctx context.Context, req Request) *Record {
 	hreq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "text/event-stream")
+	for k, v := range req.Header {
+		if !strings.EqualFold(k, "Authorization") {
+			hreq.Header.Set(k, v)
+		}
+	}
 
 	rec.SendTime = send.UTC()
 	resp, err := c.HTTP.Do(hreq)

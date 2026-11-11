@@ -1,0 +1,38 @@
+{
+  "budget_replies": 0,
+  "budget_reply": "",
+  "capacity_per_min": 1.1,
+  "degraded": 5,
+  "dropped": 0,
+  "given_up": 3,
+  "given_up_tokens_cut_est": 0,
+  "given_up_tokens_reported": 9058,
+  "max_send_lag_ms": 1.6,
+  "max_untracked_ms": 1.2,
+  "name": "halved",
+  "offered_per_min": 1.6,
+  "ok_p50_ms": 5135.9,
+  "ok_p95_ms": 15244.7,
+  "peak_in_flight": 1,
+  "planned_min": 5.6,
+  "ran_min": 5.8,
+  "replay_misses": 0,
+  "requests": 10,
+  "retries": 0,
+  "retries_per_request": 0,
+  "standin_client_closed_tokens": 0,
+  "status": {
+    "given_up": 3,
+    "ok": 7
+  },
+  "status_pct": {
+    "given_up": 30,
+    "ok": 70
+  },
+  "tokens": 41447,
+  "tokens_per_ok_answer": 5921,
+  "tokens_per_request": 4144.7,
+  "total_p50_ms": 5944.2,
+  "total_p95_ms": 15244.7,
+  "total_p99_ms": 15244.7
+}

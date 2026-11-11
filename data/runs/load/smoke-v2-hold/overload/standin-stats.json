@@ -1,0 +1,18 @@
+{
+  "faults": {},
+  "limits": {
+    "429 TPM": 1
+  },
+  "replay_by_source": {
+    "trace": 30
+  },
+  "replay_hits": 30,
+  "replay_misses": 0,
+  "requests": 30,
+  "status": {
+    "200": 29,
+    "429": 1
+  },
+  "streams_completed": 29,
+  "streams_started": 29
+}

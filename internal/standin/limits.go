@@ -63,15 +63,23 @@ type modelLimits struct {
 	mu                 sync.Mutex
 	rpm, tpm, rpd, tpd *bucket
 	limits             Limits
+	daily              bool // RPD and TPD apply
 }
 
-func newModelLimits(l Limits, scale, dailySpent float64, now time.Time) *modelLimits {
+// newModelLimits builds a model's four budgets. scale multiplies only the
+// per-minute ones (RPM and TPM, and their refill): the brief's "per-minute
+// limit halved" leaves the daily budgets alone. With daily false, RPD and
+// TPD are never checked or charged, so their headers stay full.
+func newModelLimits(l Limits, scale, dailySpent float64, daily bool, now time.Time) *modelLimits {
 	sc := func(v int) float64 { return math.Max(1, math.Round(float64(v)*scale)) }
-	ml := &modelLimits{limits: Limits{RPM: int(sc(l.RPM)), TPM: int(sc(l.TPM)), RPD: int(sc(l.RPD)), TPD: int(sc(l.TPD))}}
+	ml := &modelLimits{limits: Limits{RPM: int(sc(l.RPM)), TPM: int(sc(l.TPM)), RPD: l.RPD, TPD: l.TPD}, daily: daily}
 	ml.rpm = newBucket(sc(l.RPM), sc(l.RPM)/60, 0, now)
 	ml.tpm = newBucket(sc(l.TPM), sc(l.TPM)/60, 0, now)
-	ml.rpd = newBucket(sc(l.RPD), sc(l.RPD)/86400, dailySpent, now)
-	ml.tpd = newBucket(sc(l.TPD), sc(l.TPD)/86400, dailySpent, now)
+	if !daily {
+		dailySpent = 0
+	}
+	ml.rpd = newBucket(float64(l.RPD), float64(l.RPD)/86400, dailySpent, now)
+	ml.tpd = newBucket(float64(l.TPD), float64(l.TPD)/86400, dailySpent, now)
 	return ml
 }
 
@@ -115,7 +123,7 @@ func (ml *modelLimits) admit(model string, prompt int, retryAfter413 int, now ti
 		{"RPM", "requests per minute", "requests", ml.rpm, 1, ml.limits.RPM, false},
 		{"TPM", "tokens per minute", "tokens", ml.tpm, p, ml.limits.TPM, true},
 	} {
-		if c.b.level >= c.need {
+		if c.b.level >= c.need || (!ml.daily && (c.kind == "RPD" || c.kind == "TPD")) {
 			continue
 		}
 		w := c.b.wait(c.need)
@@ -130,9 +138,11 @@ func (ml *modelLimits) admit(model string, prompt int, retryAfter413 int, now ti
 		return nil, &Rejection{Status: http.StatusTooManyRequests, Kind: c.kind, RetryAfter: retry, Header: h, Body: errorBody(msg, c.unit, "rate_limit_exceeded")}
 	}
 	ml.rpm.level--
-	ml.rpd.level--
 	ml.tpm.level -= p
-	ml.tpd.level -= p
+	if ml.daily {
+		ml.rpd.level--
+		ml.tpd.level -= p
+	}
 	return ml.headersLocked(true), nil
 }
 
@@ -141,9 +151,11 @@ func (ml *modelLimits) finish(completion int, now time.Time) {
 	ml.mu.Lock()
 	defer ml.mu.Unlock()
 	ml.tpm.refill(now)
-	ml.tpd.refill(now)
 	ml.tpm.level -= float64(completion)
-	ml.tpd.level -= float64(completion)
+	if ml.daily {
+		ml.tpd.refill(now)
+		ml.tpd.level -= float64(completion)
+	}
 }
 
 func (ml *modelLimits) headersLocked(withTokens bool) http.Header {

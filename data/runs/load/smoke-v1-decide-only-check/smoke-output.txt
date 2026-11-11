@@ -1,0 +1,42 @@
+Capacity at s512-ts-k5: 2.29 requests/min, bound by openai/gpt-oss-120b tokens per minute: 8000 / 3501 tokens a request (mean over 20 real requests).
+  openai/gpt-oss-120b: 3501 tokens and 1.85 calls a request
+  openai/gpt-oss-20b: 2395 tokens and 1.85 calls a request
+
+Smoke plans (the first 10 arrivals of each), all at s512-ts-k5, stand-in only, open-loop:
+  steady                       10 requests over    5.6 min, offered 1.60/min against capacity 2.29/min
+    expect: 0.70x capacity: almost all answered at s512-ts-k5, short limiter waits when long requests cluster, no drops
+  burst                        10 requests over    2.2 min, offered 4.09/min against capacity 2.29/min
+    expect: base 0.44x capacity is answered; each burst of 10 arrives at 30/min (13x): the 8,000-token bucket takes about 2, refill about 1 more within the deadline, some degrade to the fallback, the rest are dropped with a try-again reply
+  overload                     10 requests over    1.3 min, offered 6.86/min against capacity 2.29/min
+    expect: 3.0x capacity: about 33% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once
+  halved                       10 requests over    5.6 min, offered 1.60/min against capacity 1.14/min, limits x0.50
+    expect: 1.4x capacity: about 71% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once
+  daily                        10 requests over    5.6 min, offered 1.60/min against capacity 2.29/min, daily budget 91.2% spent at start (5 requests' worth left)
+    expect: about the first 5 answered; then the daily 429, and every later request gets the budget reply with no model call
+  overload-faults-retries      10 requests over    1.3 min, offered 6.86/min against capacity 2.29/min
+    expect: 3.0x capacity: about 33% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once; faults: 10% 503s, 5% streams dropped after 5 chunks, retries true
+  overload-faults-noretries    10 requests over    1.3 min, offered 6.86/min against capacity 2.29/min
+    expect: 3.0x capacity: about 33% can be served; the rest are degraded (the share that fits at s256-ts-k5) or dropped at once; faults: 10% 503s, 5% streams dropped after 5 chunks, retries false
+
+Running 7 scenario(s) in parallel...
+
+overload-faults-retries: 10 requests: ok 3, rate_limited 7; degraded 4, dropped 7, budget replies 0, retries 5, replay misses 0
+    total_ms p50 4956 p95 25410 (ok only: p50 4222 p95 4956); max send lag 3.1 ms, max untracked 1.9 ms
+    stand-in faults: map[drop:1 error_503:4]
+overload-faults-noretries: 10 requests: error 3, ok 2, rate_limited 5; degraded 3, dropped 5, budget replies 0, retries 0, replay misses 0
+    total_ms p50 4589 p95 26957 (ok only: p50 4589 p95 11170); max send lag 1.9 ms, max untracked 1.8 ms
+    stand-in faults: map[drop:1 error_503:3]
+overload: 10 requests: ok 4, rate_limited 6; degraded 3, dropped 6, budget replies 0, retries 1, replay misses 0
+    total_ms p50 9102 p95 25521 (ok only: p50 2643 p95 9102); max send lag 1.9 ms, max untracked 1.9 ms
+    stand-in rejections: map[429 TPM:1]
+burst: 10 requests: ok 4, rate_limited 6; degraded 2, dropped 6, budget replies 0, retries 0, replay misses 0
+    total_ms p50 2282 p95 23280 (ok only: p50 3665 p95 10561); max send lag 1.3 ms, max untracked 2.2 ms
+daily: 10 requests: ok 5, rate_limited 5; degraded 0, dropped 0, budget replies 5, retries 0, replay misses 0
+    total_ms p50 756 p95 3551 (ok only: p50 3136 p95 3551); max send lag 1.0 ms, max untracked 1.2 ms
+    stand-in rejections: map[429 TPD:1]
+    budget reply: "The assistant has used up today's model budget, so it can't look this up in the papers right now. It will be able to answer again after 13:46 UTC."
+steady: 10 requests: ok 10; degraded 0, dropped 0, budget replies 0, retries 0, replay misses 0
+    total_ms p50 2956 p95 3806 (ok only: p50 2956 p95 3806); max send lag 0.7 ms, max untracked 2.8 ms
+halved: 10 requests: ok 7, rate_limited 3; degraded 3, dropped 3, budget replies 0, retries 1, replay misses 0
+    total_ms p50 17817 p95 26325 (ok only: p50 15143 p95 26325); max send lag 1.4 ms, max untracked 0.7 ms
+    stand-in rejections: map[429 TPM:1]

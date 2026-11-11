@@ -1,0 +1,21 @@
+{
+  "client_closed": 1,
+  "client_closed_tokens": 751,
+  "faults": {
+    "drop": 4,
+    "error_503": 12
+  },
+  "limits": {},
+  "replay_by_source": {
+    "trace": 195
+  },
+  "replay_hits": 195,
+  "replay_misses": 0,
+  "requests": 195,
+  "status": {
+    "200": 182,
+    "503": 12
+  },
+  "streams_completed": 178,
+  "streams_started": 182
+}

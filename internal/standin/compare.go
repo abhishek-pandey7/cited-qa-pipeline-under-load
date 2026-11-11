@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 
 	"the-relay/internal/groq"
 )
@@ -40,15 +41,38 @@ func (d Dist) String() string {
 // traceInfo is what the comparison needs from one traces.jsonl scenario.
 type traceInfo struct {
 	steps        map[string][2][]float64 // first content and end, ms from send, per step
+	byRequest    map[string][]stepCall   // the same calls by "question|setting"
 	clean        map[string]bool         // "question|setting" of requests with no replay miss
 	hits, misses int
+}
+
+type stepCall struct {
+	step    string
+	fc, end float64
+}
+
+// stepsFor is per-step first content and end over the calls of the requests
+// in keep: the like-for-like set when both sides use the same keep.
+func (ti traceInfo) stepsFor(keep map[string]bool) map[string][2][]float64 {
+	out := map[string][2][]float64{}
+	for k, calls := range ti.byRequest {
+		if !keep[k] {
+			continue
+		}
+		for _, c := range calls {
+			v := out[c.step]
+			v[0], v[1] = append(v[0], c.fc), append(v[1], c.end)
+			out[c.step] = v
+		}
+	}
+	return out
 }
 
 // readTrace reads the successful model calls per step of one scenario. With
 // hitsOnly, a stand-in call that missed the recording is left out: its
 // minimal reply has different token counts from the real call.
 func readTrace(path, scenario string, hitsOnly bool) (traceInfo, error) {
-	ti := traceInfo{steps: map[string][2][]float64{}, clean: map[string]bool{}}
+	ti := traceInfo{steps: map[string][2][]float64{}, byRequest: map[string][]stepCall{}, clean: map[string]bool{}}
 	f, err := os.Open(path)
 	if err != nil {
 		return ti, err
@@ -100,6 +124,8 @@ func readTrace(path, scenario string, hitsOnly bool) (traceInfo, error) {
 			v := ti.steps[m.Step]
 			v[0], v[1] = append(v[0], fc), append(v[1], end)
 			ti.steps[m.Step] = v
+			k := fmt.Sprint(s.Attrs["question_id"]) + "|" + fmt.Sprint(s.Attrs["setting"])
+			ti.byRequest[k] = append(ti.byRequest[k], stepCall{m.Step, fc, end})
 		}
 		if !missed {
 			ti.clean[fmt.Sprint(s.Attrs["question_id"])+"|"+fmt.Sprint(s.Attrs["setting"])] = true
@@ -110,8 +136,9 @@ func readTrace(path, scenario string, hitsOnly bool) (traceInfo, error) {
 
 // requestTimes reads first_token_ms and total_ms of one scenario's rows in
 // results.csv, leaving out rows excluded.csv drops ("row") or keeps out of
-// timing ("latency"). With keep, only those "question|setting" pairs.
-func requestTimes(results, excluded, scenario string, keep map[string]bool) (first, total []float64, err error) {
+// timing ("latency"), and rows whose "question|setting" pair is in drop.
+// With keep, only those pairs.
+func requestTimes(results, excluded, scenario string, keep, drop map[string]bool) (first, total []float64, err error) {
 	skip := map[string]bool{}
 	if ex, err := readCSV(excluded); err == nil {
 		for _, r := range ex {
@@ -123,7 +150,8 @@ func requestTimes(results, excluded, scenario string, keep map[string]bool) (fir
 		return nil, nil, err
 	}
 	for _, r := range rows {
-		if r["scenario"] != scenario || skip[r["request_id"]] || (keep != nil && !keep[r["question_id"]+"|"+r["retrieval_setting"]]) {
+		pair := r["question_id"] + "|" + r["retrieval_setting"]
+		if r["scenario"] != scenario || skip[r["request_id"]] || drop[pair] || (keep != nil && !keep[pair]) {
 			continue
 		}
 		var a, b float64
@@ -211,25 +239,43 @@ func Compare(w io.Writer, p ComparePaths) error {
 		return err
 	}
 	fmt.Fprintf(w, "Stand-in replay: %d calls hit a recording, %d missed; %d requests replayed with no miss.\n\n", sim.hits, sim.misses, len(sim.clean))
-	fmt.Fprintf(w, "Per step (model calls, ms from send; p50 / p90 / max). Stand-in: replay hits only.\n\n")
+	fmt.Fprintf(w, "Per step (model calls, ms from send; p50 / p90 / max), like for like: only calls of the requests that replayed fully, on both sides.\n\n")
 	fmt.Fprintln(w, "| Step | n real / stand-in | First content, real | First content, stand-in | Total, real | Total, stand-in |")
 	fmt.Fprintln(w, "|---|---|---|---|---|---|")
+	realSteps, simSteps := real.stepsFor(sim.clean), sim.stepsFor(sim.clean)
 	for _, st := range []string{"understand", "decide", "draft", "verify"} {
-		r, s := real.steps[st], sim.steps[st]
+		r, s := realSteps[st], simSteps[st]
 		fmt.Fprintf(w, "| %s | %d / %d | %s | %s | %s | %s |\n", st, len(r[0]), len(s[0]), dist(r[0]), dist(s[0]), dist(r[1]), dist(s[1]))
 	}
-	fmt.Fprintf(w, "\nPer request (ms from arrival; p50 / p90 / max). first_token_ms is the release of the checked reply, so it equals total_ms.\n\n")
+	// The stand-in's twin of a real request kept out of timing ("latency" in
+	// excluded.csv) is left out too, so both sides time the same requests.
+	// A dropped real row ("row") was rerun, so its twin stays.
+	twins := map[string]bool{}
+	var twinNames []string
+	if ex, err := readCSV(p.RealExcluded); err == nil {
+		for _, r := range ex {
+			if r["scope"] == "latency" && r["scenario"] == p.Scenario {
+				twins[r["question_id"]+"|"+r["retrieval_setting"]] = true
+				twinNames = append(twinNames, fmt.Sprintf("%s at %s", r["question_id"], r["retrieval_setting"]))
+			}
+		}
+	}
+	fmt.Fprintf(w, "\nPer request (ms from arrival; p50 / p90 / max). first_token_ms is the release of the checked reply, so it equals total_ms.")
+	if len(twinNames) > 0 {
+		fmt.Fprintf(w, " Both sides leave out the request kept out of timing in excluded.csv (%s).", strings.Join(twinNames, ", "))
+	}
+	fmt.Fprintf(w, "\n\n")
 	fmt.Fprintln(w, "| Requests | n real / stand-in | First token, real | First token, stand-in | Total, real | Total, stand-in |")
 	fmt.Fprintln(w, "|---|---|---|---|---|---|")
 	for _, view := range []struct {
 		name string
 		keep map[string]bool
 	}{{"all", nil}, {"fully replayed (same calls as real)", sim.clean}} {
-		rf, rt, err := requestTimes(p.RealResults, p.RealExcluded, p.Scenario, view.keep)
+		rf, rt, err := requestTimes(p.RealResults, p.RealExcluded, p.Scenario, view.keep, nil)
 		if err != nil {
 			return err
 		}
-		sf, st, err := requestTimes(p.StandinResults, "", p.Scenario, view.keep)
+		sf, st, err := requestTimes(p.StandinResults, "", p.Scenario, view.keep, twins)
 		if err != nil {
 			return err
 		}
@@ -289,8 +335,14 @@ func Compare(w io.Writer, p ComparePaths) error {
 		if math.IsInf(b[1], 1) {
 			label = fmt.Sprintf("%.0f+", b[0])
 		}
+		cell := func(d Dist) string {
+			if d.N == 0 {
+				return "none sampled (0)"
+			}
+			return fmt.Sprintf("%.0f (%d)", d.P50, d.N)
+		}
 		g, h := dist(gaps(rp, b[0], b[1])), dist(gaps(sp, b[0], b[1]))
-		fmt.Fprintf(w, "| %s | %.0f (%d) | %.0f (%d) |\n", label, g.P50, g.N, h.P50, h.N)
+		fmt.Fprintf(w, "| %s | %s | %s |\n", label, cell(g), cell(h))
 	}
 	return nil
 }

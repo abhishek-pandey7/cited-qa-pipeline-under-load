@@ -1,6 +1,6 @@
 //go:build windows
 
-package main
+package awake
 
 import (
 	"runtime"
@@ -14,12 +14,12 @@ const (
 	esDisplayRequired = 0x00000002 // no idle display-off, the idle path into Modern Standby
 )
 
-// keepAwake asks Windows not to sleep or turn the display off while a run
+// KeepAwake asks Windows not to sleep or turn the display off while a run
 // is in progress; the eval run lost a request to Modern Standby (15:52:24-
 // 15:53:11 IST). The request is held by one OS thread, so a goroutine locks
 // a thread for the whole run and clears the request on release. It can't
 // stop a lid close, the power button or a critical battery.
-func keepAwake() (release func(), err error) {
+func KeepAwake() (release func(), err error) {
 	proc := syscall.NewLazyDLL("kernel32.dll").NewProc("SetThreadExecutionState")
 	if err := proc.Find(); err != nil {
 		return func() {}, err

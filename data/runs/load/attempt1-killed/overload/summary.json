@@ -1,0 +1,40 @@
+{
+  "budget_replies": 0,
+  "budget_reply": "",
+  "capacity_per_min": 2.3,
+  "degraded": 37,
+  "dropped": 41,
+  "given_up": 32,
+  "given_up_tokens_cut_est": 5245,
+  "given_up_tokens_reported": 72031,
+  "max_send_lag_ms": 2.7,
+  "max_untracked_ms": 4.4,
+  "name": "overload",
+  "offered_per_min": 6.9,
+  "ok_p50_ms": 12738.3,
+  "ok_p95_ms": 25343.5,
+  "peak_in_flight": 3,
+  "planned_min": 14.4,
+  "ran_min": 14.8,
+  "replay_misses": 0,
+  "requests": 100,
+  "retries": 2,
+  "retries_per_request": 0,
+  "standin_client_closed_tokens": 5486,
+  "status": {
+    "given_up": 32,
+    "ok": 27,
+    "rate_limited": 41
+  },
+  "status_pct": {
+    "given_up": 32,
+    "ok": 27,
+    "rate_limited": 41
+  },
+  "tokens": 194124,
+  "tokens_per_ok_answer": 7189.8,
+  "tokens_per_request": 1941.2,
+  "total_p50_ms": 5365.2,
+  "total_p95_ms": 23838.4,
+  "total_p99_ms": 25343.5
+}

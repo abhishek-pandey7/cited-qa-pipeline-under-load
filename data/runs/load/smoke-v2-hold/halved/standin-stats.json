@@ -1,0 +1,15 @@
+{
+  "faults": {},
+  "limits": {},
+  "replay_by_source": {
+    "trace": 37
+  },
+  "replay_hits": 37,
+  "replay_misses": 0,
+  "requests": 37,
+  "status": {
+    "200": 37
+  },
+  "streams_completed": 37,
+  "streams_started": 37
+}

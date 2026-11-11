@@ -1,0 +1,5 @@
+overload (daily limit on): 10 requests: given_up 2, ok 5, rate_limited 3; degraded 3, dropped 3, budget replies 0, given up 2, retries 1, replay misses 0
+    total_ms p50 2760 p95 25312 p99 25312 (ok only: p50 2784 p95 25312); peak in flight 3; ran 1.6 min; max send lag 1.2 ms, max untracked 0.7 ms
+    tokens 32754 (3275 per request, 6551 per ok answer); on requests whose person left: 6036 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed
+    memory while it ran (runner, all scenarios running then): peak heap 19.4 MB, sys 51.2 MB; least free system memory 2133 MB; up to 1 retrieval processes
+    stand-in rejections: map[429 TPM:1]

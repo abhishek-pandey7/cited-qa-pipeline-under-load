@@ -105,10 +105,15 @@ func (s *slots) active() int {
 // Stats counts what the stand-in did.
 type Stats struct {
 	Requests, Hits, Misses, Streams, Completed atomic.Int64
-	mu                                         sync.Mutex
-	Status                                     map[int]int64
-	Limits                                     map[string]int64
-	Faults                                     map[string]int64
+	// Admitted requests the client closed before the end (a timeout, or a
+	// person who gave up), and the tokens charged for them: the prompt on
+	// admission and the whole completion, as for any admitted request.
+	ClientClosed, ClientClosedTokens atomic.Int64
+	mu                               sync.Mutex
+	Status                           map[int]int64
+	Limits                           map[string]int64
+	Faults                           map[string]int64
+	Replay                           map[string]int64 // by source: trace, trace-first-attempt, cache, none
 }
 
 func (s *Stats) bump(m map[string]int64, k string) {
@@ -139,20 +144,23 @@ func (s *Stats) Snapshot() map[string]any {
 		st[fmt.Sprint(k)] = v
 	}
 	return map[string]any{"requests": s.Requests.Load(), "replay_hits": s.Hits.Load(), "replay_misses": s.Misses.Load(),
-		"streams_started": s.Streams.Load(), "streams_completed": s.Completed.Load(), "status": st, "limits": cp(s.Limits), "faults": cp(s.Faults)}
+		"streams_started": s.Streams.Load(), "streams_completed": s.Completed.Load(), "status": st, "limits": cp(s.Limits), "faults": cp(s.Faults),
+		"replay_by_source": cp(s.Replay), "client_closed": s.ClientClosed.Load(), "client_closed_tokens": s.ClientClosedTokens.Load()}
 }
 
 // Server is the stand-in.
 type Server struct {
 	cfg    *Config
 	replay Replay
+	traces TraceReplay
 	pool   LengthPool
 	limits map[string]*modelLimits
 	slots  map[string]*slots
 	Stats  *Stats
 
-	mu  sync.Mutex
-	rng *mrand.Rand
+	mu   sync.Mutex
+	rng  *mrand.Rand
+	seed uint64
 }
 
 func New(cfg *Config, replay Replay, pool LengthPool) *Server {
@@ -161,13 +169,20 @@ func New(cfg *Config, replay Replay, pool LengthPool) *Server {
 		seed = uint64(time.Now().UnixNano())
 	}
 	s := &Server{cfg: cfg, replay: replay, pool: pool, limits: map[string]*modelLimits{}, slots: map[string]*slots{},
-		Stats: &Stats{Status: map[int]int64{}, Limits: map[string]int64{}, Faults: map[string]int64{}},
-		rng:   mrand.New(mrand.NewPCG(seed, 0x57a9d1))}
+		Stats: &Stats{Status: map[int]int64{}, Limits: map[string]int64{}, Faults: map[string]int64{}, Replay: map[string]int64{}},
+		rng:   mrand.New(mrand.NewPCG(seed, 0x57a9d1)), seed: seed}
 	now := time.Now()
 	for name, m := range cfg.Models {
-		s.limits[name] = newModelLimits(m.Limits, cfg.LimitScale, cfg.DailySpent, now)
+		s.limits[name] = newModelLimits(m.Limits, cfg.LimitScale, cfg.DailySpent, !cfg.DailyLimitsOff, now)
 		s.slots[name] = &slots{n: m.Load.Slots}
 	}
+	return s
+}
+
+// WithTraces adds replay by (question, setting, step, round, attempt), which
+// is tried before CacheKey.
+func (s *Server) WithTraces(t TraceReplay) *Server {
+	s.traces = t
 	return s
 }
 
@@ -255,7 +270,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	// minimal one. Only the words are replayed; timing comes from the model.
 	req := groq.Request{Model: body.Model, Messages: body.Messages, MaxCompletionTokens: body.MaxCompletionTokens,
 		ReasoningEffort: body.ReasoningEffort, IncludeUsage: body.StreamOptions != nil && body.StreamOptions.IncludeUsage}
-	rep := s.reply(req)
+	// Every random number this call can use, drawn up front: per call when
+	// the key names the request, so runs and call orders don't shift them.
+	lookup, ck, perCall := splitKey(r.Header.Get(relay.ReplayKeyHeader))
+	d := s.drawsFor(ck, perCall)
+	rep := s.reply(req, lookup, d.pool)
 	replay := "miss"
 	if rep.hit {
 		replay = "hit"
@@ -263,18 +282,28 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.Stats.Misses.Add(1)
 	}
+	s.Stats.bump(s.Stats.Replay, rep.source)
 	w.Header().Set("x-standin-replay", replay)
+	w.Header().Set("x-standin-replay-source", rep.source)
 	w.Header().Set("x-request-id", "req_"+newID())
 
 	f := s.cfg.Faults
 	ctx := r.Context()
-	if f.DelayRate > 0 && s.rand() < f.DelayRate {
+	t := mc.Timing
+	delay := f.DelayRate > 0 && d.delay < f.DelayRate
+	fail := f.ErrorRate > 0 && d.err < f.ErrorRate
+	drop := f.DropRate > 0 && d.drop < f.DropRate
+	slow := f.SlowRate > 0 && d.slow < f.SlowRate
+	queueDrawMS, residMS, rate := t.QueueMS.Sample(d.queue), t.FirstContentResid.Sample(d.resid), t.ContentTokensPerS.Sample(d.rate)
+	w.Header().Set("x-standin-draw", fmt.Sprintf("per_call=%v; request=%s; step=%s; round=%s; attempt=%s; delay=%v; error=%v; drop=%v; slow=%v; queue_ms=%.3f; first_content_resid_ms=%.3f; tokens_per_s=%.3f",
+		perCall, ck.request, ck.step, ck.round, ck.attempt, delay, fail, drop, slow, queueDrawMS, residMS, rate))
+	if delay {
 		s.Stats.bump(s.Stats.Faults, "delay")
 		if !s.sleep(ctx, time.Duration(f.DelayMS)*time.Millisecond) {
 			return
 		}
 	}
-	if f.ErrorRate > 0 && s.rand() < f.ErrorRate {
+	if fail {
 		s.Stats.bump(s.Stats.Faults, fmt.Sprintf("error_%d", f.ErrorStatus))
 		s.Stats.status(f.ErrorStatus)
 		writeError(w, f.ErrorStatus, nil, serverErrorBody(f.ErrorStatus))
@@ -282,6 +311,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	lim := s.limits[body.Model]
 	var rlHeaders http.Header
+	finished := false // the whole stream went out
 	if s.cfg.LimitsEnabled {
 		h, rej := lim.admit(body.Model, rep.prompt, s.cfg.RetryAfter413S, time.Now())
 		if rej != nil {
@@ -292,9 +322,16 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		rlHeaders = h
 		defer func() { lim.finish(rep.completion(), time.Now()) }()
+		defer func() {
+			// Closed by the client before the end (not a dropped-stream
+			// fault, which panics with the context still live): charged in
+			// full all the same.
+			if !finished && ctx.Err() != nil {
+				s.Stats.ClientClosed.Add(1)
+				s.Stats.ClientClosedTokens.Add(int64(rep.prompt + rep.completion()))
+			}
+		}()
 	}
-	drop := f.DropRate > 0 && s.rand() < f.DropRate
-	slow := f.SlowRate > 0 && s.rand() < f.SlowRate
 	if drop {
 		s.Stats.bump(s.Stats.Faults, "drop")
 	}
@@ -303,9 +340,8 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Queue: Groq's own queue time as measured, then a free generation slot.
-	t := mc.Timing
 	start := time.Now()
-	if !s.sleep(ctx, ms(t.QueueMS.Sample(s.rand()))) {
+	if !s.sleep(ctx, ms(queueDrawMS)) {
 		return
 	}
 	sl := s.slots[body.Model]
@@ -320,9 +356,8 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 
 	// The timeline after the queue, in model milliseconds.
 	hdr := t.HeadersAfterMS
-	fc := math.Max(t.FirstContent.At(float64(rep.prompt), float64(rep.reasoningTokens))+t.FirstContentResid.Sample(s.rand()), hdr+1)
+	fc := math.Max(t.FirstContent.At(float64(rep.prompt), float64(rep.reasoningTokens))+residMS, hdr+1)
 	fr := math.Min(math.Max(t.FirstReasoning.At(float64(rep.prompt)), hdr), fc-1)
-	rate := t.ContentTokensPerS.Sample(s.rand())
 
 	if !s.sleep(ctx, ms(hdr)) {
 		return
@@ -427,6 +462,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if fl != nil {
 		fl.Flush()
 	}
+	finished = true
 	s.Stats.Completed.Add(1)
 }
 

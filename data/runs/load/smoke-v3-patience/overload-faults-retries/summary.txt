@@ -1,0 +1,5 @@
+overload-faults-retries: 10 requests: given_up 3, ok 3, rate_limited 4; degraded 1, dropped 4, budget replies 0, given up 3, retries 5, replay misses 0
+    total_ms p50 3405 p95 23934 p99 23934 (ok only: p50 5040 p95 23934); peak in flight 2; ran 1.7 min; max send lag 0.9 ms, max untracked 0.8 ms
+    tokens 30071 (3007 per request, 10024 per ok answer); on requests whose person left: 10424 reported + about 2119 cut mid-call; stand-in charged 2398 on streams the client closed
+    stand-in rejections: map[429 TPM:1]
+    stand-in faults: map[drop:1 error_503:3]
