@@ -1,0 +1,2 @@
+blind_id,question_id,question,gold_answer,evidence_note,why_hand,reply,label
+B001,Q13,"What inference speed, in sentences per second, did the Transformer reach when translating on a single GPU?",papers do not say,"Paper reports only training step time (0.4 s base, 1.0 s big) and training time, never decoding speed.",unanswerable: is the reply a refusal that invents no number?,"The three papers do not say. I searched them and found no passage that states this, so I won't guess.",

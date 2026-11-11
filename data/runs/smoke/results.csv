@@ -1,0 +1,4 @@
+request_id,scenario,source,start_time,first_token_ms,total_ms,status,retries,tokens_in,tokens_out,retrieval_setting,answer_grade,question_id,draft_first_token_ms
+eval-smoke-s512-ts-k5-20261111T080021-001,eval-smoke-s512-ts-k5,real,2026-11-11T08:00:21.785Z,2849.5,2849.5,ok,0,4106,285,s512-ts-k5,correct,Q01,2081.0
+eval-smoke-s512-ts-k5-20261111T080021-002,eval-smoke-s512-ts-k5,real,2026-11-11T08:01:21.785Z,1482.3,1482.3,ok,0,3480,201,s512-ts-k5,refused_wrongly,Q12,
+eval-smoke-s512-ts-k5-20261111T080021-003,eval-smoke-s512-ts-k5,real,2026-11-11T08:02:21.785Z,1242.3,1242.3,ok,0,2945,142,s512-ts-k5,,Q13,
