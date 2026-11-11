@@ -2,25 +2,25 @@
 
 ## Status
 
-questions.csv and grading.md are committed before any run. After that, any edit to a question is logged here with the reason. I verify every gold answer against the PDF myself before freezing.
+questions.csv and grading.md are committed before any run. After that, any edit to a question is logged here with the reason. Every gold answer is verified against the PDF before freezing; the log below records how.
 
-## Verification log (fill in after checking the PDFs myself)
+## Verification log
 
-Method: read each gold answer from the PDF page, not from chunks.jsonl.
+Method: each gold answer is read from the PDF, not from chunks.jsonl. Body text was searched in the PDF text layer (PyMuPDF). Tables were read on page images rendered from the PDF, because the text layer loses table columns.
 
-- [ ] Q01 to Q05 body-text facts checked on the pages in the CSV. Date:
-- [ ] Q06 (Attention Table 3, p9) read on the page image. Date:
-- [ ] Q07 (H-Net Table 5, p17) read on the page image. Date:
-- [ ] Q08 (Moshi Table 8, p29) read on the page image. Date:
-- [ ] Q09 (Moshi Table 6, p25) read on the page image. Date:
-- [ ] Q10 to Q12 both parts checked on both pages. Date:
-- [ ] Q13 to Q15 search terms repeated in the PDF viewer and in chunks.jsonl; no partial answer found. Date:
-- [ ] Q14: confirmed no Large-scale Chinese result anywhere (Chinese and code are XL only, p16 and E.2). Date:
-- [ ] Q16 conflict confirmed: 41.8 in abstract (p1) and Table 2 (p8), 41.0 in Sec 6.1 (p8). Date:
-- [ ] Q17: 'four layers ... in each encoder/decoder network' read on p6. Date:
-- [ ] Q18: 200 ms read in the abstract, p1. Date:
-- [ ] Q10: 3.5 days read on p1, p7 and p8; 213 on p9. Date:
-- [ ] chunks.jsonl page index (0- or 1-based) matches the rule in grading.md. Date:
+- [x] Q01 to Q05 body-text facts checked on the pages in the CSV. 2026-11-11. Q01 p7 "warmup_steps = 4000"; Q02 p8 "We fixed α = 0.03 in all experiments"; Q03 p17 "36B tokens randomly sampled from FineWeb-Edu"; Q04 p2 "10 to 20% of spoken time"; Q05 p9 "threshold (0.85)".
+- [x] Q06 (Attention Table 3, p9) read on the page image. 2026-11-11. Row (C) d_ff = 1024: PPL 5.12, BLEU 25.4, params 53. BLEU 25.4 is also in rows (A) h = 32 and (B) d_k = 32; PPL 5.12 is only in row (C).
+- [x] Q07 (H-Net Table 5, p17) read on the page image. 2026-11-11. Mamba-2 (M10), 33M, final ppl 2.757.
+- [x] Q08 (Moshi Table 8, p29) read on the page image. 2026-11-11. Moshi (no Inner Monologue): Web Q. 9.2, LlaMA Q. 21.0, Audio Trivia QA 7.3.
+- [x] Q09 (Moshi Table 6, p25) read on the page image. 2026-11-11. Only the last row ticks Inner Monologue: NLL 2.77, length 1920. The row above ticks only Depthwise Parametrization (length 602), the likely wrong answer when the columns are lost.
+- [x] Q10 to Q12 both parts checked on both pages. 2026-11-11. Q11: "5 · 10−3" ends p16 and "N0 = 3" is on p17; the text layer puts the Figure 6 caption between them. Q12: 54.3 in Table 2 (p22), 49.7 in Table 7 (p27); restated across p29-30 (49.7 on p29, 54.3 on p30); both on p33.
+- [x] Q13 to Q15 search terms repeated in the PDF text layer and in chunks.jsonl (piece sizes 256, 512 and 1024); no partial answer found. 2026-11-11. Q13: no hit for sentences or tokens per second, inference speed, decoding speed, latency or throughput. Q15: "users" only as motivation for quantization (p31), "simultaneous" only in silence modelling (p58), H100 only for training (p20).
+- [x] Q14: confirmed no Large-scale Chinese result anywhere (Chinese and code are XL only, p16 and E.2). 2026-11-11. "Chinese" appears on p1, p4, p10, p15-17, p30 (references) and p37 (E.2): XL results or no number. p16: "train three models at the 1.3B" scale.
+- [x] Q16 conflict confirmed: 41.8 in abstract (p1) and Table 2 (p8), 41.0 in Sec 6.1 (p8). 2026-11-11.
+- [x] Q17: 'four layers ... in each encoder/decoder network' read on p6. 2026-11-11.
+- [x] Q18: 200 ms read in the abstract, p1. 2026-11-11. "theoretical latency of 160ms, 200ms in practice".
+- [x] Q10: 3.5 days read on p1, p7 and p8; 213 on p9. 2026-11-11. 213 is the params column of Table 3's big row.
+- [x] chunks.jsonl page index (0- or 1-based) matches the rule in grading.md. 2026-11-11. 1-based: the chunk holding "warmup_steps = 4000" has page 7, the PDF page it is on.
 
 ## Observations from the papers
 
@@ -88,3 +88,21 @@ The files moved to `eval/`. The grader is now code (`eval/grading.py`) with test
 9. **Q17 accepts "M4".** It's a listed acceptable variant, and H-Net's notation for four Mamba-2 layers, but `\b4\b` did not match it. A test now checks that every acceptable variant of every script-graded question passes its own pattern.
 10. **"Hand-graded" is removed from the Q11, Q12, Q16 and Q18 evidence notes.** These questions have been script-graded since change 5 of the first review, so the notes contradicted grading.md.
 11. **Pages are 1-based everywhere.** chunks.jsonl pages are 1-based because `ingest.py` numbers pages from 1, so grading applies no +1 conversion.
+12. **Q08's evidence note no longer says "not checked by eye".** Table 8 was read on the page image on 2026-11-11 (verification log above). Gold and pages are unchanged.
+
+## Probe Test 3: invalid result, rerun (2026-11-11)
+
+The first probe summary said a ~9,620-token request to gpt-oss-20b was accepted, so the per-minute token limit "isn't a hard cap on a single request of this size", and that the "rejected request spent tokens". Both conclusions were wrong:
+- 9,620 was the chars/4 estimate. probe.jsonl records usage.prompt_tokens = 7,436 for #49, under the 8,000 limit, and the follow-up #50 saw 552 of 8,000 tokens left, which fits about 7.4K counted. Nothing oversized was sent, and the request was not rejected.
+- Found by comparing the summary's claim with usage.prompt_tokens in the raw line for #49. chars/4 overestimates real tokens by about 21% (median real/estimate 0.79 on calls of 3,000+ estimated tokens), and the ratio shrinks with size: 0.773 at #49.
+
+What changed in the probe:
+- Test 3 aims at a real token count (`-t3-tokens`, default 9,500). It converts that to a chars/4 size with a straight-line fit of real against estimated tokens over the earlier calls: real = 0.7662 × chars/4 + 55, from 28 calls. The fit predicts #49 at 7,426 against 7,436 actual. Sizing from 0.79 alone would have landed near 9,270.
+- The summary marks an attempt as invalid when its counted tokens are at or under the limit. #49/#50 stay in probe.jsonl and are listed as invalid instead of being used.
+
+Rerun, #91/#92 (`go run ./cmd/probe -only t3 -redo -cap 94`):
+- HTTP 413: "Request too large for model openai/gpt-oss-20b ... on tokens per minute (TPM): Limit 8000, Requested 9556". Groq's 9,556 matches the fit's prediction for the prompt alone (9,554), so max_completion_tokens (64) does not appear to be counted in it. One data point.
+- The 413 response showed 8,000 tokens and 1,000 daily requests remaining, and the follow-up saw 7,879 of 8,000. The rejected request spent no tokens and no daily request.
+- It still sent retry-after: 12, although a retry can never succeed.
+
+For the pipeline: treat 413 as final and never retry it, whatever retry-after says. Keep every request under 8,000 counted tokens on gpt-oss-20b, measured with the real-token ratio, not chars/4.
