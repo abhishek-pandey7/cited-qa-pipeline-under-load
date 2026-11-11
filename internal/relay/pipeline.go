@@ -45,23 +45,27 @@ type Result struct {
 	Arrival                              time.Time
 	// FirstTokenMS: arrival until the first token of the reply the person
 	// receives. Nothing is released before the check passes, so it lands
-	// after verify. The draft's own first token is in the draft's model span.
+	// after verify.
 	FirstTokenMS, TotalMS float64
-	Status                string
-	Retries               int // model calls and tool runs sent again; redrafts are not retries
-	TokensIn, TokensOut   int // reported usage over every model call, cache hits included
-	Calls, CacheHits      int
-	Reply                 string
-	Citations             []Citation
-	Decision              string // answer or refuse, from the decide step
-	Rounds                int    // draft rounds run
-	Problems              [][]string
-	Retrieved             []string
-	Parts                 []string
-	Unverified            bool
-	Notes                 []string
-	Error                 string
-	Spans                 []Span
+	// DraftFirstTokenMS: arrival until the first content token of the first
+	// draft, what a reply streamed without checking would have shown. Nil
+	// when no draft was made or it came from the cache (no real timing).
+	DraftFirstTokenMS   *float64
+	Status              string
+	Retries             int // model calls and tool runs sent again; redrafts are not retries
+	TokensIn, TokensOut int // reported usage over every model call, cache hits included
+	Calls, CacheHits    int
+	Reply               string
+	Citations           []Citation
+	Decision            string // answer or refuse, from the decide step
+	Rounds              int    // draft rounds run
+	Problems            [][]string
+	Retrieved           []string
+	Parts               []string
+	Unverified          bool
+	Notes               []string
+	Error               string
+	Spans               []Span
 }
 
 // Pipeline answers questions. One Pipeline is shared by concurrent requests;
@@ -186,6 +190,9 @@ func (rs *run) answer(ctx context.Context, q Question) *Result {
 			return rs.fail(err)
 		}
 		draft := strings.TrimSpace(rec.Content)
+		if round == 1 {
+			rs.res.DraftFirstTokenMS = rs.draftFirstToken(rec)
+		}
 
 		sp := rs.tr.start(KindLocal, "check")
 		sp.s.Round = round
@@ -260,14 +267,36 @@ func (rs *run) retrieve(ctx context.Context, query string) ([]Chunk, error) {
 			continue
 		}
 		var got []string
+		ctxTokens := 0
 		for _, c := range chunks {
 			got = append(got, fmt.Sprintf("%s p%d-%d", c.ID, c.Page, c.PageEnd))
+			ctxTokens += c.NTokens
 		}
-		attrs["chunks"] = got
+		attrs["chunks"], attrs["context_tokens"] = got, ctxTokens // context_tokens is X in docs/budget.md
 		sp.end(attrs)
 		return chunks, nil
 	}
 	return nil, lastErr
+}
+
+// draftFirstToken is the draft's first content token, from arrival: the
+// successful draft call's span start plus the client's first_content_ms.
+func (rs *run) draftFirstToken(rec *groq.Record) *float64 {
+	if rec.FirstContentMS == nil {
+		return nil
+	}
+	for i := len(rs.tr.spans) - 1; i >= 0; i-- {
+		s := rs.tr.spans[i]
+		if s.Kind != KindModel || s.Step != StepDraft {
+			continue
+		}
+		if s.Attrs["cache_hit"] == true {
+			return nil
+		}
+		v := s.StartMS + *rec.FirstContentMS
+		return &v
+	}
+	return nil
 }
 
 func (rs *run) verifyChunks(draft string, all []Chunk, retrieved map[string]Chunk) []Chunk {

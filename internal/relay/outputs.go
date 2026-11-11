@@ -14,9 +14,11 @@ import (
 	"time"
 )
 
-// ResultsHeader is the brief's columns in the brief's order, plus question_id.
+// ResultsHeader is the brief's columns in the brief's order, then
+// question_id and draft_first_token_ms (the first draft's first content
+// token, blank when there was no live draft), which shows what checking costs.
 var ResultsHeader = []string{"request_id", "scenario", "source", "start_time", "first_token_ms", "total_ms",
-	"status", "retries", "tokens_in", "tokens_out", "retrieval_setting", "answer_grade", "question_id"}
+	"status", "retries", "tokens_in", "tokens_out", "retrieval_setting", "answer_grade", "question_id", "draft_first_token_ms"}
 
 // IsEval mirrors eval/grading.py: scenarios named eval* are graded; every
 // other scenario is a load test, graded not_graded.
@@ -77,7 +79,7 @@ func (o *Outputs) Write(r *Result) error {
 	summary := Span{RequestID: r.RequestID, Seq: len(r.Spans) + 1, Kind: KindRequest, Step: "request", DurMS: r.TotalMS, Attrs: map[string]any{
 		"question_id": r.QuestionID, "scenario": r.Scenario, "source": r.Source, "setting": r.Setting,
 		"arrival": r.Arrival.UTC().Format(time.RFC3339Nano), "status": r.Status,
-		"first_token_ms": r.FirstTokenMS, "total_ms": r.TotalMS, "retries": r.Retries,
+		"first_token_ms": r.FirstTokenMS, "draft_first_token_ms": r.DraftFirstTokenMS, "total_ms": r.TotalMS, "retries": r.Retries,
 		"tokens_in": r.TokensIn, "tokens_out": r.TokensOut, "calls": r.Calls, "cache_hits": r.CacheHits,
 		"decision": r.Decision, "rounds": r.Rounds, "error": r.Error,
 	}}
@@ -99,7 +101,10 @@ func (o *Outputs) Write(r *Result) error {
 	}
 	row := []string{r.RequestID, r.Scenario, r.Source, r.Arrival.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
 		ms1(r.FirstTokenMS), ms1(r.TotalMS), r.Status, strconv.Itoa(r.Retries),
-		strconv.Itoa(r.TokensIn), strconv.Itoa(r.TokensOut), r.Setting, grade, r.QuestionID}
+		strconv.Itoa(r.TokensIn), strconv.Itoa(r.TokensOut), r.Setting, grade, r.QuestionID, ""}
+	if r.DraftFirstTokenMS != nil {
+		row[13] = ms1(*r.DraftFirstTokenMS)
+	}
 
 	o.mu.Lock()
 	defer o.mu.Unlock()

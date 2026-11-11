@@ -37,6 +37,7 @@ func main() {
 		scenario   = flag.String("scenario", "", "scenario name for results.csv; eval* rows are graded later")
 		setting    = flag.String("setting", "", "override retrieval_setting, e.g. s256-ts-k10")
 		baseURL    = flag.String("base-url", "", "override base_url (point it at the stand-in)")
+		outDir     = flag.String("out", "", "override out_dir (results.csv, traces.jsonl, answers.jsonl)")
 		interval   = flag.Duration("interval", 0, "open-loop gap between arrivals (0: all at once)")
 		allowReal  = flag.Bool("allow-real", false, "allow calls to the real Groq API")
 		dryRun     = flag.Bool("dry-run", false, "print the resolved config and plan; no calls")
@@ -45,13 +46,13 @@ func main() {
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, os.Stdout, *configPath, *questions, *ids, *scenario, *setting, *baseURL, *derive, *interval, *allowReal, *dryRun); err != nil {
+	if err := run(ctx, os.Stdout, *configPath, *questions, *ids, *scenario, *setting, *baseURL, *outDir, *derive, *interval, *allowReal, *dryRun); err != nil {
 		fmt.Fprintln(os.Stderr, "relay:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, out io.Writer, configPath, questionsPath, ids, scenario, settingName, baseURL, derive string,
+func run(ctx context.Context, out io.Writer, configPath, questionsPath, ids, scenario, settingName, baseURL, outDir, derive string,
 	interval time.Duration, allowReal, dryRun bool) error {
 	cfg, err := relay.LoadConfig(configPath)
 	if err != nil {
@@ -74,6 +75,9 @@ func run(ctx context.Context, out io.Writer, configPath, questionsPath, ids, sce
 	}
 	if settingName != "" {
 		cfg.RetrievalSetting = settingName
+	}
+	if outDir != "" {
+		cfg.OutDir = outDir
 	}
 	if err := cfg.Validate(); err != nil {
 		return err

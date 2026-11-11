@@ -120,6 +120,9 @@ func TestConfigFileMatchesTheProbe(t *testing.T) {
 	if cfg.Source() != "stand-in" {
 		t.Fatal("changing only base_url must make it a stand-in run")
 	}
+	if cfg.VerifyContext != "retrieved" {
+		t.Fatalf("verify_context %q: cited-only lets a Q16 draft citing 41.0 pass a verify that never sees 41.8", cfg.VerifyContext)
+	}
 	if cfg.Models.Understand != cfg.Models.Verify || cfg.Models.Understand == cfg.Models.Decide {
 		t.Fatalf("understand and verify should share 20b, apart from 120b: %+v", cfg.Models)
 	}

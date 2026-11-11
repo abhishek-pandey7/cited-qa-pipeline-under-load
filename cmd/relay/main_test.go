@@ -36,6 +36,7 @@ func echoLLM(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	sys, user := body.Messages[0].Content, body.Messages[len(body.Messages)-1].Content
+	prompt := (len(sys) + len(user)) * 77 / 400 // the probe's ratio: real tokens are about 0.77 x chars/4
 	first := ""
 	if m := idRe.FindStringSubmatch(user); m != nil {
 		first = m[1]
@@ -56,7 +57,7 @@ func echoLLM(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("x-ratelimit-limit-tokens", "8000")
 	w.Header().Set("x-ratelimit-remaining-tokens", "7900")
 	fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\n", b)
-	fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":900,\"completion_tokens\":40}}\n\n")
+	fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":40}}\n\n", prompt)
 	fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
@@ -95,7 +96,7 @@ func TestRunEndToEndWithTheRealTool(t *testing.T) {
 
 	// The real API is refused without -allow-real, before any call.
 	var log bytes.Buffer
-	err = run(context.Background(), &log, cfgPath, "eval/questions.csv", "Q01", "eval-x", "", "", "", 0, false, false)
+	err = run(context.Background(), &log, cfgPath, "eval/questions.csv", "Q01", "eval-x", "", "", "", "", 0, false, false)
 	if err == nil || !strings.Contains(err.Error(), "-allow-real") {
 		t.Fatalf("real base_url without -allow-real: %v", err)
 	}
@@ -104,11 +105,12 @@ func TestRunEndToEndWithTheRealTool(t *testing.T) {
 	}
 
 	log.Reset()
-	err = run(context.Background(), &log, cfgPath, "eval/questions.csv", "Q18,Q19", "eval-smoke", "", srv.URL, "", 50*time.Millisecond, false, false)
+	out2 := filepath.Join(out, "elsewhere") // -out overrides out_dir
+	err = run(context.Background(), &log, cfgPath, "eval/questions.csv", "Q18,Q19", "eval-smoke", "", srv.URL, out2, "", 50*time.Millisecond, false, false)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, log.String())
 	}
-	f, err := os.Open(filepath.Join(out, "results.csv"))
+	f, err := os.Open(filepath.Join(out2, "results.csv"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +123,7 @@ func TestRunEndToEndWithTheRealTool(t *testing.T) {
 		t.Fatalf("results.csv rows: %v\n%s", rows, log.String())
 	}
 	for _, row := range rows[1:] {
-		if row[2] != "stand-in" || row[6] != "ok" || row[10] != "s512-ts-k5" || row[8] != "3600" || row[9] != "160" {
+		if row[2] != "stand-in" || row[6] != "ok" || row[10] != "s512-ts-k5" || row[8] == "0" || row[9] != "160" || row[13] == "" {
 			t.Errorf("row %v\n%s", row, log.String())
 		}
 	}
@@ -129,7 +131,7 @@ func TestRunEndToEndWithTheRealTool(t *testing.T) {
 		t.Errorf("Q18 should cite a Moshi chunk:\n%s", log.String())
 	}
 	if testing.Verbose() {
-		tr, _ := os.ReadFile(filepath.Join(out, "traces.jsonl"))
+		tr, _ := os.ReadFile(filepath.Join(out2, "traces.jsonl"))
 		t.Logf("%s\nfirst request's trace:\n%s", log.String(), strings.SplitAfterN(string(tr), "\"kind\":\"request\"", 2)[0])
 	}
 }

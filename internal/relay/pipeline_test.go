@@ -55,6 +55,10 @@ func TestAnswerPath(t *testing.T) {
 	if row[1] != "eval-test" || row[2] != "stand-in" || row[6] != "ok" || row[10] != "s512-ts-k5" || row[11] != "" || row[12] != "Q01" {
 		t.Errorf("results row %v", row)
 	}
+	// The draft's first token comes before verify; the person's after it.
+	if r.DraftFirstTokenMS == nil || *r.DraftFirstTokenMS > v.StartMS || row[13] == "" {
+		t.Errorf("draft_first_token_ms %v (verify starts %.3f), column %q", r.DraftFirstTokenMS, v.StartMS, row[13])
+	}
 	if _, err := time.Parse("2006-01-02T15:04:05.000Z07:00", row[3]); err != nil {
 		t.Errorf("start_time %q: %v", row[3], err)
 	}
@@ -68,6 +72,25 @@ func TestRefusePathSkipsDraftAndVerify(t *testing.T) {
 	}
 	if h.llm.count(StepDraft)+h.llm.count(StepVerify) != 0 {
 		t.Fatal("a refused question was drafted or verified")
+	}
+	if rows := readResults(t, h.dir); r.DraftFirstTokenMS != nil || rows[1][13] != "" {
+		t.Fatalf("no draft, but draft_first_token_ms is %q", rows[1][13])
+	}
+}
+
+// With verify_context retrieved, verify sees every retrieved passage, not
+// only the cited ones: a draft citing only the passage with the wrong value
+// (Q16's 41.0 in 6.1) must be checked against the one that disagrees (41.8).
+func TestVerifyContext(t *testing.T) {
+	for mode, wantOther := range map[string]bool{"retrieved": true, "cited": false} {
+		h := newHarness(t, happy, func(c *Config) { c.VerifyContext = mode })
+		if r := h.ask(testQuestion); r.Status != StatusOK {
+			t.Fatalf("%s: status %s", mode, r.Status)
+		}
+		// goodDraft cites only #0025; #0001 was retrieved but not cited.
+		if got := strings.Contains(h.llm.lastUser(StepVerify), "[1706.03762v7#0001]"); got != wantOther {
+			t.Errorf("verify_context %s: verify saw the uncited passage = %v", mode, got)
+		}
 	}
 }
 
@@ -239,6 +262,9 @@ func TestCacheMeansARerunSpendsNothing(t *testing.T) {
 	}
 	if h.llm.count("") != calls || r2.CacheHits != 4 || r2.Calls != 0 {
 		t.Fatalf("rerun made %d calls, %d cache hits", h.llm.count("")-calls, r2.CacheHits)
+	}
+	if r1.DraftFirstTokenMS == nil || r2.DraftFirstTokenMS != nil {
+		t.Fatalf("draft first token %v then %v: a cached draft has no real timing", r1.DraftFirstTokenMS, r2.DraftFirstTokenMS)
 	}
 	if r2.TokensIn != r1.TokensIn || r2.TokensOut != r1.TokensOut {
 		t.Fatalf("cached tokens %d/%d, first run %d/%d", r2.TokensIn, r2.TokensOut, r1.TokensIn, r1.TokensOut)
