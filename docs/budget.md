@@ -202,3 +202,17 @@ They don't say whether reasoning counts toward `usage` or the rate limits. Assum
 - Seconds to minutes: it refills continuously.
 - Close to 24 h: rolling window.
 - Counting down to the same clock time from every call: fixed reset.
+
+## 9. Prices, for Table 2b's cost per 1,000 answers
+
+Groq's published on-demand prices, USD per million tokens, read on 2026-11-12 from https://console.groq.com/docs/models (the production models table), with the cached-input rate from each model's page: https://console.groq.com/docs/model/openai/gpt-oss-120b and https://console.groq.com/docs/model/openai/gpt-oss-20b. https://groq.com/pricing showed no per-model prices that day.
+
+| Model | Input | Cached input | Output |
+|---|---|---|---|
+| openai/gpt-oss-120b | $0.15 | $0.075 | $0.60 |
+| openai/gpt-oss-20b | $0.075 | $0.037 | $0.30 |
+
+- Every run in this project used the free tier, so its actual cost is **$0**. These prices put a number on the same tokens at the paid rate.
+- results.csv splits `tokens_in` and `tokens_out` by model (`tokens_in_120b`, `tokens_out_120b`, `tokens_in_20b`, `tokens_out_20b`), because the two models are priced differently.
+- results.csv doesn't say which input tokens were cached, so Table 2b prices every input token at the full input rate: an upper bound.
+- The constants are `PRICES` in `eval/make_tables.py`.

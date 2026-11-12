@@ -11,7 +11,7 @@ The limiter knows each model's budgets only from Groq's responses: tokens per mi
 | The wait plus the reserve fits | **Delayed.** The request waits in the limiter, then runs normally. | `ok` | The checked answer, later |
 | It doesn't fit at s512-ts-k5, but s256-ts-k5's smaller context would | **Weaker answer.** It retrieves again at s256-ts-k5 and answers from that. `degraded` is `true` in results.csv and in the trace (`degraded`, `intended_setting`, and two `policy` spans with each wait). | `ok` | A checked answer from fewer, smaller passages |
 | Neither fits | **Dropped**, at once, with no 120b call made. | `rate_limited` | "The assistant is at its usage limit right now and couldn't answer in time. Please try again in about N seconds." N is the shorter of the two waits. |
-| A model's daily budget is spent | **Dropped** before any model call: the daily check runs before understand. Only the request whose call gets the daily 429 has spent anything. | `rate_limited` | The budget reply below, with the time it comes back |
+| A model's daily budget is spent | **Dropped** before any model call, until a whole answer fits again (below). Only the request whose call gets the first daily 429 has spent anything. | `rate_limited` | The budget reply below, with the time a whole answer fits |
 
 Why s256-ts-k5 is the fallback, from Table 3 (eval-steady, 20 questions each):
 
@@ -31,7 +31,22 @@ s512-ts-k3 is about as small, but it is wrong twice as often as s256-ts-k5 (10.0
 - The check runs after understand (20b) and retrieval, so a dropped request has spent one 20b call.
 - Requests per minute aren't held. That limit (30) is far from binding at these token budgets.
 
-**The budget reply** (the "3pm" reply) is `replyBudgetGone` in `internal/relay/prompts.go`. The time comes from the limiter's state: the daily 429's retry-after, or `x-ratelimit-reset-requests` when remaining-requests reaches 0. Its exact text is shown in the daily scenario's smoke results.
+## The daily budget
+
+Groq reports no tokens-per-day remaining on successful calls: only per-minute tokens and requests per day have headers. So the first daily 429 can't be avoided, and the request that gets it has already spent whatever it sent before. From that 429 on, the limiter models what is left (`DailyFits` in `internal/relay/limiter.go`):
+
+- **Where it starts.** It reads `Limit L, Used U` from the 429's body, Groq's wording, which the stand-in copies. ASSUMPTION: the probe never drew a real tokens-per-day 429. The wording is taken from the real per-minute request 429s it did draw (`(RPM): Limit 30, Used 30, Requested 1`). If the body has no `Used` (a requests-per-day 429, or other wording), the reply falls back to the 429's retry-after, and every call on that model is blocked until then.
+- **How it refills.** Used comes down continuously at L / 86,400 tokens a second (2.31 a second for 200,000). ASSUMPTION: this is the stand-in's model; Groq doesn't say how its day refills.
+- **What counts.** Every token used since the 429 is added: each call's reported usage, or its booking if it was charged and reported none. Calls booked and not yet settled count too.
+- **Before understand.** A request is refused with the budget reply, with no model call, until its models' mean tokens per answer at its setting fit what is left (`answer_tokens` in `config/relay.json`: 3,501 on 120b at s512-ts-k5, from the real eval runs).
+- **Before decide** (`fitBudget`), decide's and draft's estimate must fit too, so no request spends decide's tokens and is then refused at draft. A refusal there holds every new request to its time (`GateDaily`), so the ones after it don't each spend an understand call to learn the same thing.
+- **Calls already admitted** aren't refused by the model. Only the provider can refuse them.
+- **The reply's time** is when that need fits, both for the request that got the 429 and for every refusal after it.
+- **Where it stops short.** The two checks use different needs. Before understand it is the mean actually used (3,501). Before decide it is the booking estimate, which is larger: 5,214 on average over the first daily run's answers, 1.47 times what they used. So a request that arrives at the promised time can pass the first check, spend an understand call (20b), and be refused before decide with a later time. In the daily run that was request 086: 05:58 UTC had been promised, it found 3,532 tokens left against an estimate of 5,623, and it was told 06:13.
+
+Why: the first daily load run (`data/runs/load/daily-v1-retry-after/`) told people the 429's retry-after. That is only when the one refused call's shortfall refills, 500 to 1,800 tokens, not a whole answer. Each time the wait ran out, the next request tried again. That run had five daily 429s in 31 minutes. Two of them (051 and 078) came at draft, after decide had spent 2,961 and 2,627 tokens, and no request was answered.
+
+**The budget reply** (the "3pm" reply) is `replyBudgetGone` in `internal/relay/prompts.go`: "The assistant has used up today's model budget, so it can't look this up in the papers right now. It will be able to answer again in about N minutes (after HH:MM UTC)."
 
 ## Retries
 
