@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
-from make_tables import load, nearest_rank, peak_queue, render_table3, table2, table3  # noqa: E402
+from make_tables import load, nearest_rank, peak_queue, render_table2_brief, render_table3, table2, table3  # noqa: E402
 
 HEADER = ["request_id", "scenario", "source", "start_time", "first_token_ms", "total_ms", "status", "retries",
           "tokens_in", "tokens_out", "retrieval_setting", "answer_grade", "question_id", "draft_first_token_ms"]
@@ -111,6 +111,17 @@ class MakeTables(unittest.TestCase):
         for r in rows:
             r["tokens_in_20b"] = ""
         self.assertIsNone(table2(rows, {})["cost_per_1000"])
+
+    def test_brief_tables_have_the_brief_columns(self):
+        t = table2([{"request_id": "s-1", "scenario": "steady", "source": "stand-in", "start_time": "2026-11-12T10:00:00.000Z",
+                     "first_token_ms": "100", "total_ms": "100", "status": "ok", "retries": "0", "tokens_in": "10",
+                     "tokens_out": "5"}], {})
+        a, b = render_table2_brief([("data/results.csv", "steady", t)]).split("\n\n## ")
+        self.assertIn("| Scenario | Real or stand-in | Requests sent | Duration (s) | Offered rate (per min) "
+                      "| First token p50 / p95 / p99 (ms) | Total time p50 / p95 / p99 (ms) |", a)
+        self.assertIn("| Tokens per answer | Cost per 1,000 answers | Error % |", b)
+        self.assertNotIn("Answered only", a + b)
+        self.assertNotIn("Degraded", a + b)
 
     def test_peak_queue_touching_intervals(self):
         a = {"start_time": "2026-11-12T10:00:00.000Z", "total_ms": "1000"}

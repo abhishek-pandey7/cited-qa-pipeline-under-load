@@ -1,6 +1,8 @@
 """Build data/results.csv: the one results file for the submission. It holds
-the 9 runs in the results tables and nothing else (no smokes, no stopped
-attempts, no superseded daily runs). No API calls.
+the 9 runs in the results tables, plus the 7 real retrieval-off requests
+(eval-noretrieval: real raw results, one hand-graded, in no table), and
+nothing else (no smokes, no stopped attempts, no superseded daily runs).
+No API calls.
 
     python -I eval/combine_results.py
 
@@ -21,9 +23,11 @@ from pathlib import Path
 
 OUT = Path("data/results.csv")
 
-# (run directory, scenario, source): the rows of Tables 2a, 2b and 3, in order.
+# (run directory, scenario, source): the rows of Tables 2a, 2b and 3, in order,
+# and the retrieval-off requests.
 RUNS = [
     ("data/runs", "eval-steady", "real"),
+    ("data/runs", "eval-noretrieval", "real"),  # in no table
     ("data/runs/standin-calibration", "eval-steady", "stand-in"),
     ("data/runs/load/steady", "steady", "stand-in"),
     ("data/runs/load/burst", "burst", "stand-in"),

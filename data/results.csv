@@ -59,6 +59,13 @@ eval-steady-20261111T100533-058,eval-steady,real,2026-11-11T10:34:03.074Z,2836.9
 eval-steady-20261111T100533-059,eval-steady,real,2026-11-11T10:34:33.074Z,1737.6,1737.6,ok,0,1265,176,s512-ts-k3,refused_wrongly,Q20,,false,924,70,341,106,false
 eval-steady-20261111T100533-060,eval-steady,real,2026-11-11T10:35:03.074Z,4068.1,4068.1,ok,0,3717,313,s512-ts-k5,correct,Q20,3341.8,false,2141,147,1576,166,false
 eval-steady-20261111T111330-001,eval-steady,real,2026-11-11T11:13:30.233Z,1456.2,1456.2,ok,0,2512,278,s512-ts-k3,refused_wrongly,Q12,,false,2147,78,365,200,false
+eval-noretrieval-20261111T103507-001,eval-noretrieval,real,2026-11-11T10:35:07.291Z,592.0,592.0,ok,0,275,40,none,correct,Q01,,false,275,40,0,0,false
+eval-noretrieval-20261111T103507-002,eval-noretrieval,real,2026-11-11T10:35:37.291Z,634.5,634.5,ok,0,311,61,none,refused_wrongly,Q06,,false,311,61,0,0,false
+eval-noretrieval-20261111T103507-003,eval-noretrieval,real,2026-11-11T10:36:07.291Z,517.0,517.0,ok,0,278,156,none,wrong,Q10,,false,278,156,0,0,false
+eval-noretrieval-20261111T103507-004,eval-noretrieval,real,2026-11-11T10:36:37.291Z,632.0,632.0,ok,0,269,134,none,refused_correctly,Q13,,false,269,134,0,0,false
+eval-noretrieval-20261111T103507-005,eval-noretrieval,real,2026-11-11T10:37:07.291Z,481.4,481.4,ok,0,274,67,none,wrong,Q16,,false,274,67,0,0,false
+eval-noretrieval-20261111T103507-006,eval-noretrieval,real,2026-11-11T10:37:37.291Z,435.9,435.9,ok,0,272,29,none,correct,Q19,,false,272,29,0,0,false
+eval-noretrieval-20261111T103507-007,eval-noretrieval,real,2026-11-11T10:38:07.291Z,435.9,435.9,ok,0,268,31,none,correct,Q20,,false,268,31,0,0,false
 eval-steady-20261111T125921-001,eval-steady,stand-in,2026-11-11T12:59:21.071Z,3975.6,3975.6,ok,0,3378,336,s256-ts-k5,not_graded,Q01,3366.1,false,1870,141,1508,195,false
 eval-steady-20261111T125921-002,eval-steady,stand-in,2026-11-11T12:59:51.071Z,2291.3,2291.3,ok,0,3800,387,s512-ts-k3,not_graded,Q01,1813.7,false,2081,145,1719,242,false
 eval-steady-20261111T125921-003,eval-steady,stand-in,2026-11-11T13:00:21.071Z,1930.1,1930.1,ok,0,4196,297,s512-ts-k5,not_graded,Q01,1314.4,false,2278,147,1918,150,false
