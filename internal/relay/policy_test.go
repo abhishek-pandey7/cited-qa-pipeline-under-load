@@ -3,12 +3,17 @@ package relay
 import (
 	"context"
 	"encoding/csv"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,7 +148,7 @@ func TestRetriesOffSendsEachCallOnce(t *testing.T) {
 // An older results.csv gets the new columns, with defaults, before rows are appended.
 func TestResultsMigration(t *testing.T) {
 	dir := t.TempDir()
-	old := ResultsHeader[:len(ResultsHeader)-1] // without degraded
+	old := ResultsHeader[:slices.Index(ResultsHeader, "degraded")] // before degraded and the token split
 	f, _ := os.Create(filepath.Join(dir, "results.csv"))
 	w := csv.NewWriter(f)
 	_ = w.Write(old)
@@ -156,7 +161,7 @@ func TestResultsMigration(t *testing.T) {
 	}
 	out.Close()
 	rows := readResults(t, dir)
-	if !slices.Equal(rows[0], ResultsHeader) || rows[1][len(ResultsHeader)-1] != "false" {
+	if !slices.Equal(rows[0], ResultsHeader) || rows[1][len(old)] != "false" || rows[1][len(ResultsHeader)-1] != "" {
 		t.Fatalf("migrated %v", rows)
 	}
 	// A header that isn't an older form is left alone and refused.
@@ -289,5 +294,138 @@ func TestGivingUpMidStreamKeepsTheTokensSpent(t *testing.T) {
 	m := h.spans(r, KindModel, StepDecide)
 	if len(m) != 1 || m[0].Attrs["cut_by_give_up"] != true || len(h.spans(r, KindBackoff, "")) != 0 {
 		t.Fatalf("decide spans %+v, backoffs %d: the cut call must be marked and not retried", m, len(h.spans(r, KindBackoff, "")))
+	}
+}
+
+// dayClock is wall time plus an offset the test moves, given to the limiter
+// and the pipeline both, so a test can jump 20 minutes between requests.
+type dayClock struct {
+	mu  sync.Mutex
+	off time.Duration
+}
+
+func (c *dayClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Add(c.off)
+}
+
+func (c *dayClock) skip(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.off += d
+}
+
+// dailyHarness: the limit policy on, a daily need configured, and the
+// first draft call refused by a daily 429 that says 199,345 of 200,000
+// tokens are used.
+func dailyHarness(t *testing.T, chunks []Chunk) (*harness, *dayClock) {
+	var hit atomic.Bool
+	script := func(c fakeCall) fakeReply {
+		if c.Step == StepDraft && !hit.Swap(true) {
+			return fakeReply{Status: 429, Body: tpdBody(199345, 1150, "4m43s"), Header: map[string]string{"retry-after": "283"}}
+		}
+		return happy(c)
+	}
+	h := newHarness(t, script, func(c *Config) {
+		c.Degrade = Degrade{From: "s512-ts-k5", To: "s256-ts-k5", ReserveMS: 3500}
+		c.DailyNeed = map[string]map[string]int{c.Models.Decide: {"s512-ts-k5": 3501}, c.Models.Verify: {"s512-ts-k5": 2395}}
+	})
+	h.retr.chunks = chunks
+	h.p.WithFallback(Setting{Name: "s256-ts-k5", Size: 256, Fields: "title_section", K: 5}, &fakeRetriever{chunks: testChunks})
+	clk := &dayClock{}
+	h.p.lim.now, h.p.now = clk.now, clk.now
+	return h, clk
+}
+
+// askNow is ask with the arrival on the harness's clock.
+func (h *harness) askNow(q string) *Result {
+	h.t.Helper()
+	reqSeq++
+	res := h.p.Run(context.Background(), fmt.Sprintf("eval-test-%03d", reqSeq), "eval-test", Question{ID: "Q01", Text: q}, h.p.now())
+	if err := h.out.Write(res); err != nil {
+		h.t.Fatal(err)
+	}
+	return res
+}
+
+var untilRe = regexp.MustCompile(`spent until (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)`)
+
+func budgetUntil(t *testing.T, r *Result) string {
+	t.Helper()
+	m := untilRe.FindStringSubmatch(r.Error)
+	if r.Status != StatusRateLimited || m == nil || !strings.Contains(r.Reply, "today's model budget") {
+		t.Fatalf("%s: status %s, error %q, reply %q: want the budget reply", r.RequestID, r.Status, r.Error, r.Reply)
+	}
+	return m[1]
+}
+
+// After a daily 429 with Used 199,345 (655 of 200,000 left), requests are
+// refused with no model call until the configured daily need (3,501 here)
+// fits: 2,846 more tokens at 200,000/86,400 a second is 1,229.5 s. Every reply until then names that time, the 429's own included
+// (its retry-after, 4m43s, is only when its 1,150 tokens would fit).
+func TestDailyRefusesUntilAWholeAnswerFits(t *testing.T) {
+	h, clk := dailyHarness(t, testChunks)
+	big := h.cfg.Models.Decide
+	r1 := h.askNow(testQuestion)
+	at429 := h.p.now()
+	var d *DailyBudgetError
+	if !errors.As(h.p.lim.DailyFits(big, 3501), &d) || !d.Modelled {
+		t.Fatal("no modelled daily budget after the 429")
+	}
+	if gap := d.Until.Sub(at429).Seconds(); gap < 1229 || gap > 1229.5 {
+		t.Fatalf("a whole answer fits %.2f s after the 429, want 1,229.5 s", gap)
+	}
+	clock := "(after " + d.Until.UTC().Format("15:04 UTC") + ")"
+	if r1.Status != StatusRateLimited || !r1.DailyLimited || !strings.Contains(r1.Reply, "about 20 minutes "+clock) {
+		t.Fatalf("the 429's own reply %q (%s): want about 20 minutes %s", r1.Reply, r1.Error, clock)
+	}
+	calls := h.llm.count("")
+	for _, skip := range []time.Duration{0, d.Until.Sub(at429) - 2*time.Second} {
+		clk.skip(skip)
+		r := h.askNow(testQuestion)
+		if budgetUntil(t, r) != d.Until.UTC().Format(time.RFC3339) || !strings.Contains(r.Reply, clock) || h.llm.count("") != calls {
+			t.Fatalf("%s: reply %q, %d calls made; want refused before any call, %s", r.RequestID, r.Reply, h.llm.count("")-calls, clock)
+		}
+	}
+	clk.skip(3 * time.Second)
+	if r := h.askNow(testQuestion); r.Status != StatusOK || h.llm.count(StepDecide) == 0 {
+		t.Fatalf("once a whole answer fits: status %s (%s)", r.Status, r.Error)
+	}
+	// That answer's tokens count against the day: the next request waits again.
+	if r := h.askNow(testQuestion); r.Status != StatusRateLimited {
+		t.Fatalf("right after an answer used the refill: status %s", r.Status)
+	}
+}
+
+// The check before decide uses decide's and draft's estimate. With a long
+// context that is more than the configured need, so a request let through
+// by the need spends its understand call but not decide's tokens: it is refused before
+// decide, and the requests after it are refused before understand with the
+// same time.
+func TestDailyCheckBeforeDecideGatesTheRequestsAfter(t *testing.T) {
+	h, clk := dailyHarness(t, bigChunks)
+	big := h.cfg.Models.Decide
+	h.askNow(testQuestion)
+	var d *DailyBudgetError
+	if !errors.As(h.p.lim.DailyFits(big, 3501), &d) {
+		t.Fatal("no daily refusal after the 429")
+	}
+	clk.skip(d.Until.Sub(h.p.now()) + time.Second)
+	und, dec := h.llm.count(StepUnderstand), h.llm.count(StepDecide)
+	r2 := h.askNow(testQuestion)
+	until2 := budgetUntil(t, r2)
+	pol := h.spans(r2, KindLocal, "policy")
+	if h.llm.count(StepUnderstand) != und+1 || h.llm.count(StepDecide) != dec || len(pol) != 1 || pol[0].Attrs["decision"] != "daily budget spent" {
+		t.Fatalf("understand calls +%d, decide calls +%d, policy %+v: want refused before decide",
+			h.llm.count(StepUnderstand)-und, h.llm.count(StepDecide)-dec, pol)
+	}
+	if until2 <= d.Until.UTC().Format(time.RFC3339) {
+		t.Fatalf("refused before decide until %s, not after the need's %s", until2, d.Until.UTC().Format(time.RFC3339))
+	}
+	calls := h.llm.count("")
+	r3 := h.askNow(testQuestion)
+	if budgetUntil(t, r3) != until2 || h.llm.count("") != calls {
+		t.Fatalf("next request: until %s, %d calls; want %s and none", budgetUntil(t, r3), h.llm.count("")-calls, until2)
 	}
 }

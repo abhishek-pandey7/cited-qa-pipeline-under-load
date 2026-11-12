@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,6 +52,13 @@ type Config struct {
 	// DailyTokens is each model's tokens-per-day budget from the account's
 	// limits page (no header reports it). Only the pre-run projection uses it.
 	DailyTokens map[string]int `json:"daily_tokens,omitempty"`
+	// DailyNeed is the tokens a whole request is booked for on each model at
+	// each retrieval setting (model -> setting -> tokens): the p90 over the
+	// real eval requests, measured by `go run ./cmd/loadtest -daily-need`.
+	// Once a daily 429 has said how much of a model's day is used, a request
+	// is refused before understand until this fits, and the budget reply
+	// names the time it will (docs/policy.md).
+	DailyNeed map[string]map[string]int `json:"daily_need,omitempty"`
 	// Degrade is the limit policy (docs/policy.md). Empty: no budget check
 	// before decide, and a wait past the deadline fails in the limiter.
 	Degrade Degrade           `json:"degrade"`
@@ -213,8 +221,10 @@ func (c *Config) Validate() error {
 		bad("base_url %q is not a URL", c.BaseURL)
 	}
 	for _, s := range []string{StepUnderstand, StepDecide, StepDraft, StepVerify, StepMemory} {
-		if c.Models.For(s) == "" {
+		if m := c.Models.For(s); m == "" {
 			bad("models.%s is empty", s)
+		} else if !slices.ContainsFunc(ModelColumns, func(mc struct{ Model, Suffix string }) bool { return mc.Model == m }) {
+			bad("models.%s %q has no token columns in results.csv (ModelColumns in outputs.go)", s, m)
 		}
 		if c.Steps[s].MaxCompletionTokens <= 0 {
 			bad("steps.%s.max_completion_tokens must be set", s)

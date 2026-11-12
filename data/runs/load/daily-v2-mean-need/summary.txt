@@ -1,0 +1,6 @@
+daily (daily limit on, 12.5% spent at start (50 requests' worth left)): 100 requests: ok 50, rate_limited 50; degraded 0, dropped 0, budget replies 50, given up 0, retries 0, replay misses 0
+    total_ms p50 1059 p95 4014 p99 5406 (ok only: p50 2931 p95 4822); peak in flight 1; ran 61.9 min; max send lag 5.0 ms, max untracked 2.0 ms
+    tokens 303511 (3035 per request, 6070 per ok answer); on requests whose person left: 0 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed
+    memory while it ran (runner, all scenarios running then): peak heap 5.6 MB, sys 18.0 MB; least free system memory 5049 MB; up to 0 retrieval processes
+    stand-in rejections: map[429 TPD:1]
+    budget reply: "The assistant has used up today's model budget, so it can't look this up in the papers right now. It will be able to answer again in about 6 minutes (after 06:13 UTC)."

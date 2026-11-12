@@ -126,13 +126,26 @@ func Test413DoesNotBlock(t *testing.T) {
 	}
 }
 
+// tpdBody is a tokens-per-day 429 in Groq's wording, which the stand-in
+// copies.
+func tpdBody(used, requested int, retry string) string {
+	return fmt.Sprintf(`{"error":{"message":"Rate limit reached for model `+"`openai/gpt-oss-120b`"+` in organization `+"`org_01abc`"+
+		` service tier `+"`on_demand`"+` on tokens per day (TPD): Limit 200000, Used %d, Requested %d. Please try again in %s.",`+
+		`"type":"tokens","code":"rate_limit_exceeded"}}`, used, requested, retry)
+}
+
+// A daily 429 whose body doesn't say how much is used (RPD, or wording not
+// recognised) blocks every call on the model for its retry-after.
 func TestDailyLimits(t *testing.T) {
 	l, _ := newTestLimiter()
 	g, _ := l.Acquire(context.Background(), "a", StepVerify, 10, 0)
-	l.Observe(g, rec(429, map[string]string{"retry-after": "600"}, dailyTPDBody))
+	l.Observe(g, rec(429, map[string]string{"retry-after": "600"}, `{"error":{"message":"Out of tokens per day for today. Please try again in 10m0s."}}`))
 	var d *DailyBudgetError
-	if _, err := l.Acquire(context.Background(), "a", StepVerify, 10, 0); !errors.As(err, &d) || d.Kind != "TPD" {
-		t.Fatalf("after a TPD 429: %v", err)
+	if _, err := l.Acquire(context.Background(), "a", StepVerify, 10, 0); !errors.As(err, &d) || d.Kind != "TPD" || d.Modelled {
+		t.Fatalf("after a TPD 429 with no Used: %v", err)
+	}
+	if err := l.DailyFits("a", 3501); !errors.As(err, &d) || d.Modelled || d.Until.Sub(l.now()) != 10*time.Minute {
+		t.Fatalf("DailyFits with no Used: %v, want the 10-minute retry-after", err)
 	}
 	if l.DailyBlocked("a") == nil || l.DailyBlocked("b") != nil {
 		t.Fatal("DailyBlocked disagrees")
@@ -142,6 +155,58 @@ func TestDailyLimits(t *testing.T) {
 	l.Observe(g, rec(200, map[string]string{"x-ratelimit-remaining-requests": "0", "x-ratelimit-reset-requests": "2m30s"}, ""))
 	if s := l.Snapshot("b"); s.DailyFor != 150*time.Second {
 		t.Fatalf("snapshot %+v", s)
+	}
+}
+
+// A TPD 429 that says how much of the day is used: from then on the limiter
+// models the tokens left, refilled at Limit/86,400 a second, and refuses a
+// need until it fits. Used 199,345 of 200,000 leaves 655; a whole answer of
+// 3,501 fits once 2,846 more have refilled: 1,229.5 s at 2.3148 a second.
+// The 429's own retry-after (4m43s: when its 1,150 tokens would fit) blocks
+// nothing, and calls already admitted aren't refused.
+func TestDailyTokensAreModelledAfterATPD429(t *testing.T) {
+	l, c := newTestLimiter()
+	g, _ := l.Acquire(context.Background(), "m", StepDraft, 1000, 0)
+	l.Observe(g, rec(429, map[string]string{"retry-after": "283"}, tpdBody(199345, 1150, "4m43s")))
+	t0 := c.t
+	if s := l.Snapshot("m"); s.DayLimit != 200000 || s.DayUsed != 199345 || s.DailyFor != 0 {
+		t.Fatalf("snapshot after the 429: %+v", s)
+	}
+	fitsAt := t0.Add(time.Duration(math.Ceil(2846 / (200000.0 / 86400) * float64(time.Second))))
+	var d *DailyBudgetError
+	if err := l.DailyFits("m", 3501); !errors.As(err, &d) || !d.Modelled || d.Until.Sub(fitsAt).Abs() > time.Millisecond || math.Round(d.Left) != 655 {
+		t.Fatalf("DailyFits(3501) = %v; want refused until %v (+%.1f s)", err, fitsAt, fitsAt.Sub(t0).Seconds())
+	}
+	if err := l.DailyFits("m", 600); err != nil {
+		t.Fatalf("600 tokens fit in the 655 left: %v", err)
+	}
+	if err := l.DailyFits("m", 0); !errors.As(err, &d) || d.Until != t0.Add(283*time.Second) {
+		t.Fatalf("a need of 0 (no mean configured) should wait for the retry-after: %v", err)
+	}
+	if _, err := l.Acquire(context.Background(), "m", StepDraft, 100, 0); err != nil {
+		t.Fatalf("an admitted call was refused by the model: %v", err)
+	}
+	c.t = fitsAt.Add(-time.Second)
+	if l.DailyFits("m", 3501) == nil {
+		t.Fatal("fits a second early")
+	}
+	c.t = fitsAt
+	if err := l.DailyFits("m", 3501); err != nil {
+		t.Fatalf("at the time it said: %v", err)
+	}
+	// Usage counts against the day: 2,000 tokens used now push a whole answer
+	// back by 2,000 / 2.3148 = 864 s.
+	g, _ = l.Acquire(context.Background(), "m", StepDecide, 1000, 0)
+	r := rec(200, nil, "")
+	r.Usage = []byte(`{"prompt_tokens":1800,"completion_tokens":200}`)
+	l.Observe(g, r)
+	if err := l.DailyFits("m", 3501); !errors.As(err, &d) || (d.Until.Sub(c.t)-864*time.Second).Abs() > time.Second {
+		t.Fatalf("after 2,000 tokens used: %v, want about 864 s", err)
+	}
+	// A gate set by a refusal before decide holds new requests to its time.
+	l.GateDaily("m", c.t.Add(time.Hour))
+	if err := l.DailyFits("m", 1); !errors.As(err, &d) || d.Until != c.t.Add(time.Hour) {
+		t.Fatalf("gate: %v", err)
 	}
 }
 

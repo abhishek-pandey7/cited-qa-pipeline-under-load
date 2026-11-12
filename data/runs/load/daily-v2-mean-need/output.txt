@@ -1,0 +1,76 @@
+Capacity at s512-ts-k5: 2.29 requests/min, bound by openai/gpt-oss-120b tokens per minute: 8000 / 3501 tokens a request (mean over 20 real requests).
+  openai/gpt-oss-120b: 3501 tokens and 1.85 calls a request
+  openai/gpt-oss-20b: 2395 tokens and 1.85 calls a request
+
+Plans, all at s512-ts-k5, stand-in only, open-loop:
+  daily                       100 requests over   61.9 min, offered 1.60/min against capacity 2.29/min, daily limit on, 12.5% spent at start (50 requests' worth left), patience 5-30 s
+    expect: about the first 50 answered; then the daily 429, and every later request gets the budget reply with no model call
+
+Running 1 scenario(s) in parallel...
+
+memory 10:35:39: runner heap 1.8 MB, sys 11.8 MB; system free 5392 of 16013 MB (load 66%); retrieval processes 0; running 0 []
+memory 10:36:39: runner heap 3.0 MB, sys 17.4 MB; system free 5413 of 16013 MB (load 66%); retrieval processes 0; running 1 [daily]
+memory 10:37:44: runner heap 3.5 MB, sys 17.5 MB; system free 5155 of 16013 MB (load 67%); retrieval processes 0; running 1 [daily]
+memory 10:38:49: runner heap 3.5 MB, sys 17.5 MB; system free 5106 of 16013 MB (load 68%); retrieval processes 0; running 1 [daily]
+memory 10:39:54: runner heap 2.5 MB, sys 17.5 MB; system free 5419 of 16013 MB (load 66%); retrieval processes 0; running 1 [daily]
+memory 10:40:59: runner heap 2.9 MB, sys 17.5 MB; system free 5552 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:41:59: runner heap 3.0 MB, sys 17.5 MB; system free 5607 of 16013 MB (load 64%); retrieval processes 0; running 1 [daily]
+memory 10:43:04: runner heap 2.8 MB, sys 17.7 MB; system free 5301 of 16013 MB (load 66%); retrieval processes 0; running 1 [daily]
+memory 10:44:04: runner heap 3.2 MB, sys 17.7 MB; system free 5562 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:45:09: runner heap 3.1 MB, sys 17.7 MB; system free 5531 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:46:14: runner heap 4.0 MB, sys 17.7 MB; system free 5525 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:47:14: runner heap 3.9 MB, sys 17.7 MB; system free 5547 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:48:19: runner heap 3.7 MB, sys 17.7 MB; system free 5359 of 16013 MB (load 66%); retrieval processes 0; running 1 [daily]
+memory 10:49:19: runner heap 3.7 MB, sys 17.7 MB; system free 5560 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:50:24: runner heap 4.2 MB, sys 17.7 MB; system free 5570 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:51:29: runner heap 2.6 MB, sys 17.7 MB; system free 5564 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:52:34: runner heap 3.9 MB, sys 17.7 MB; system free 5357 of 16013 MB (load 66%); retrieval processes 0; running 1 [daily]
+memory 10:53:34: runner heap 4.3 MB, sys 17.7 MB; system free 5118 of 16013 MB (load 68%); retrieval processes 0; running 1 [daily]
+memory 10:54:34: runner heap 3.5 MB, sys 17.7 MB; system free 5522 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:55:39: runner heap 3.0 MB, sys 17.7 MB; system free 5503 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:56:39: runner heap 3.1 MB, sys 17.7 MB; system free 5553 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 10:57:44: runner heap 4.6 MB, sys 17.7 MB; system free 5218 of 16013 MB (load 67%); retrieval processes 0; running 1 [daily]
+memory 10:58:49: runner heap 3.4 MB, sys 17.7 MB; system free 5221 of 16013 MB (load 67%); retrieval processes 0; running 1 [daily]
+memory 10:59:54: runner heap 3.6 MB, sys 17.7 MB; system free 5502 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:00:54: runner heap 5.1 MB, sys 17.7 MB; system free 5450 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:01:59: runner heap 4.5 MB, sys 17.7 MB; system free 5467 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:02:59: runner heap 4.2 MB, sys 18.0 MB; system free 5232 of 16013 MB (load 67%); retrieval processes 0; running 1 [daily]
+memory 11:04:04: runner heap 4.5 MB, sys 18.0 MB; system free 5445 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:05:09: runner heap 4.2 MB, sys 18.0 MB; system free 5473 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:06:09: runner heap 3.9 MB, sys 18.0 MB; system free 5558 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:07:09: runner heap 5.5 MB, sys 18.0 MB; system free 5553 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:08:14: runner heap 5.6 MB, sys 18.0 MB; system free 5368 of 16013 MB (load 66%); retrieval processes 0; running 1 [daily]
+memory 11:09:14: runner heap 3.2 MB, sys 18.0 MB; system free 5541 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:10:19: runner heap 3.2 MB, sys 18.0 MB; system free 5655 of 16013 MB (load 64%); retrieval processes 0; running 1 [daily]
+memory 11:11:24: runner heap 3.0 MB, sys 18.0 MB; system free 5487 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:12:24: runner heap 3.0 MB, sys 18.0 MB; system free 5528 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:13:29: runner heap 3.0 MB, sys 18.0 MB; system free 5331 of 16013 MB (load 66%); retrieval processes 0; running 1 [daily]
+memory 11:14:29: runner heap 3.0 MB, sys 18.0 MB; system free 5665 of 16013 MB (load 64%); retrieval processes 0; running 1 [daily]
+memory 11:15:34: runner heap 3.0 MB, sys 18.0 MB; system free 5696 of 16013 MB (load 64%); retrieval processes 0; running 1 [daily]
+memory 11:16:34: runner heap 3.0 MB, sys 18.0 MB; system free 5685 of 16013 MB (load 64%); retrieval processes 0; running 1 [daily]
+memory 11:17:39: runner heap 3.0 MB, sys 18.0 MB; system free 5225 of 16013 MB (load 67%); retrieval processes 0; running 1 [daily]
+memory 11:18:44: runner heap 3.0 MB, sys 18.0 MB; system free 5327 of 16013 MB (load 66%); retrieval processes 0; running 1 [daily]
+memory 11:19:49: runner heap 3.0 MB, sys 18.0 MB; system free 5880 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:20:54: runner heap 3.0 MB, sys 18.0 MB; system free 5870 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:21:54: runner heap 3.0 MB, sys 18.0 MB; system free 5851 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:22:54: runner heap 3.0 MB, sys 18.0 MB; system free 5474 of 16013 MB (load 65%); retrieval processes 0; running 1 [daily]
+memory 11:23:54: runner heap 3.0 MB, sys 18.0 MB; system free 5646 of 16013 MB (load 64%); retrieval processes 0; running 1 [daily]
+memory 11:24:59: runner heap 3.0 MB, sys 18.0 MB; system free 5831 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:26:04: runner heap 3.0 MB, sys 18.0 MB; system free 5892 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:27:09: runner heap 2.9 MB, sys 18.0 MB; system free 5883 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:28:14: runner heap 3.0 MB, sys 18.0 MB; system free 5679 of 16013 MB (load 64%); retrieval processes 0; running 1 [daily]
+memory 11:29:14: runner heap 3.1 MB, sys 18.0 MB; system free 5859 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:30:19: runner heap 3.1 MB, sys 18.0 MB; system free 5850 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:31:24: runner heap 3.0 MB, sys 18.0 MB; system free 5868 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:32:24: runner heap 3.0 MB, sys 18.0 MB; system free 5863 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:33:29: runner heap 3.0 MB, sys 18.0 MB; system free 5677 of 16013 MB (load 64%); retrieval processes 0; running 1 [daily]
+memory 11:34:34: runner heap 3.0 MB, sys 18.0 MB; system free 5980 of 16013 MB (load 62%); retrieval processes 0; running 1 [daily]
+memory 11:35:39: runner heap 3.0 MB, sys 18.0 MB; system free 5919 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+memory 11:36:39: runner heap 3.0 MB, sys 18.0 MB; system free 5924 of 16013 MB (load 63%); retrieval processes 0; running 1 [daily]
+daily (daily limit on, 12.5% spent at start (50 requests' worth left)): 100 requests: ok 50, rate_limited 50; degraded 0, dropped 0, budget replies 50, given up 0, retries 0, replay misses 0
+    total_ms p50 1059 p95 4014 p99 5406 (ok only: p50 2931 p95 4822); peak in flight 1; ran 61.9 min; max send lag 5.0 ms, max untracked 2.0 ms
+    tokens 303511 (3035 per request, 6070 per ok answer); on requests whose person left: 0 reported + about 0 cut mid-call; stand-in charged 0 on streams the client closed
+    memory while it ran (runner, all scenarios running then): peak heap 5.6 MB, sys 18.0 MB; least free system memory 5049 MB; up to 0 retrieval processes
+    stand-in rejections: map[429 TPD:1]
+    budget reply: "The assistant has used up today's model budget, so it can't look this up in the papers right now. It will be able to answer again in about 6 minutes (after 06:13 UTC)."
+exit 0

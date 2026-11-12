@@ -6,15 +6,15 @@
     "429 TPD": 1
   },
   "replay_by_source": {
-    "trace": 192
+    "trace": 191
   },
-  "replay_hits": 192,
+  "replay_hits": 191,
   "replay_misses": 0,
-  "requests": 192,
+  "requests": 191,
   "status": {
-    "200": 191,
+    "200": 190,
     "429": 1
   },
-  "streams_completed": 191,
-  "streams_started": 191
+  "streams_completed": 190,
+  "streams_started": 190
 }

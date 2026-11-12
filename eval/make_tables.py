@@ -4,9 +4,11 @@
     python -I eval/make_tables.py --run data/runs --scenario eval-steady --noretrieval eval-noretrieval
     python -I eval/make_tables.py --all > docs/tables.md      # Tables 1, 2a, 2b and 3
 
-Tables 2a and 2b: one row per run in ROWS2. Every cell comes from that run's
-results.csv (rules under each table), except the prices in PRICES. Table 1
-is in no results.csv: it is read from the probe log.
+--all reads only data/results.csv (eval/combine_results.py builds it from
+the 9 runs): Tables 2a and 2b have one row per (scenario, source) in ROWS2,
+and Table 3 is the real eval-steady rows. Every cell comes from that file
+(rules under each table), except the prices in PRICES. Table 1 is in no
+results.csv: it is read from the probe log.
 
 Table 3 is one row per retrieval setting of the eval scenario. Rules, so a
 reviewer can recompute every cell from results.csv:
@@ -154,20 +156,34 @@ def render_noretrieval(rows: list[dict], run: Path, scenario: str) -> str:
 # which tokens were cached, so every input token is priced in full.
 PRICES = {"120b": (0.15, 0.60), "20b": (0.075, 0.30)}
 
-# Table 2a and 2b rows: (run directory, scenario). The real eval run and its
-# stand-in replay first (both rotate three settings), then the load
-# scenarios (all at s512-ts-k5).
+# Table 2a and 2b rows: (scenario, source, name in the tables). The real
+# eval run and its stand-in replay first (both rotate three settings), then
+# the load scenarios (all at s512-ts-k5).
 ROWS2 = [
-    ("data/runs", "eval-steady"),
-    ("data/runs/standin-calibration", "eval-steady"),
-    ("data/runs/load/steady", "steady"),
-    ("data/runs/load/burst", "burst"),
-    ("data/runs/load/overload", "overload"),
-    ("data/runs/load/halved", "halved"),
-    ("data/runs/load/daily", "daily"),
-    ("data/runs/load/overload-faults-retries", "overload-faults-retries"),
-    ("data/runs/load/overload-faults-noretries", "overload-faults-noretries"),
+    ("eval-steady", "real", "eval-steady (real)"),
+    ("eval-steady", "stand-in", "eval-steady (stand-in replay)"),
+    ("steady", "stand-in", "steady"),
+    ("burst", "stand-in", "burst"),
+    ("overload", "stand-in", "overload"),
+    ("halved", "stand-in", "halved"),
+    ("daily", "stand-in", "daily"),
+    ("overload-faults-retries", "stand-in", "overload-faults-retries"),
+    ("overload-faults-noretries", "stand-in", "overload-faults-noretries"),
 ]
+RESULTS = Path("data/results.csv")
+
+
+def load_results(path: Path) -> tuple[list[dict], dict[str, dict]]:
+    """data/results.csv's rows, and the latency exclusions it marks, in the
+    shape load() gives for a run directory."""
+    rows = read_csv(path)
+    excluded = {r["request_id"]: {"scope": "latency"} for r in rows if r.get("latency_excluded") == "true"}
+    return rows, excluded
+
+
+def settings_note(label: str, rows: list[dict]) -> str:
+    c = Counter(r["retrieval_setting"] for r in rows)
+    return f"{label}: " + ", ".join(f"{s} {n}" for s, n in sorted(c.items(), key=lambda kv: setting_order(kv[0])))
 
 
 def when(r: dict) -> float:
@@ -252,7 +268,9 @@ def triple(t: dict, key: str) -> str:
     return " / ".join(ms(t[f"{key}_p{p}"]) for p in (50, 95, 99))
 
 
-def render_table2(rows2: list[tuple[str, str, dict]]) -> str:
+def render_table2(rows2: list[tuple[str, str, dict]], settings: list[str] | None = None) -> str:
+    """rows2: (source file, name, table2 figures); settings: one line per row,
+    the retrieval settings its rows report."""
     a = ["## Table 2a: Latency, one row per load scenario", "",
          "| Scenario | Real or stand-in | Requests sent | Duration (s) | Offered rate (per min) | First token p50 / p95 / p99 (ms) "
          "| Total time p50 / p95 / p99 (ms) | Answered only: total p50 / p95 / p99 (ms) |",
@@ -269,7 +287,7 @@ def render_table2(rows2: list[tuple[str, str, dict]]) -> str:
                  f"| {t['retries_per_request']:.2f} | {t['peak_queue']} | {num(t['tokens_per_answer'])} | {money(t['cost_per_1000'])} "
                  f"| {pct(t['error_pct'])} | {t['degraded']} | {num(t['tokens_per_answer_120b'])} | {num(t['tokens_per_answer_20b'])} |")
     a += ["",
-          "How each cell is computed from results.csv, over the run's rows of that scenario:",
+          "How each cell is computed from results.csv, over the rows of that scenario and source:",
           "- Requests sent: rows. Duration: first `start_time` to the last `start_time + total_ms`. Offered rate: "
           "(rows - 1) / (last `start_time` - first `start_time`), per minute. `start_time` is the scheduled arrival "
           "(open loop), not the send time.",
@@ -277,13 +295,17 @@ def render_table2(rows2: list[tuple[str, str, dict]]) -> str:
           "short wait, and a person who gave up counts with the time they waited. `first_token_ms` is when the checked "
           "reply was released, so it equals `total_ms` in every row: nothing reaches the person before the check. The "
           "last column is the same over `ok` rows only.",
-          "- Rows with scope `latency` in the run's excluded.csv are left out of the percentiles.",
-          "- Sources: " + "; ".join(f"{sc} ({t['source']}): {run}/results.csv" for run, sc, t in rows2) + "."]
+          "- Rows with `latency_excluded` true are left out of the percentiles.",
+          "- Source: " + ", ".join(sorted({run for run, _, _ in rows2})) + ", the rows of each scenario and source."]
+    if settings:
+        a.append("- **Retrieval settings.** eval-steady mixes the three retrieval settings, 20 requests each. Every load "
+                 "scenario runs at s512-ts-k5 only. The rows the limit policy degraded report its fallback, s256-ts-k5 "
+                 "(the Degraded column in 2b). Rows by `retrieval_setting`: " + "; ".join(settings) + ".")
     for run, sc, t in rows2:
         if t["timed_n"] < t["n"]:
-            a.append(f"- {sc} ({t['source']}): percentiles over {t['timed_n']} of {t['n']} rows (excluded.csv).")
+            a.append(f"- {sc}: percentiles over {t['timed_n']} of {t['n']} rows.")
         if t["other_batches"]:
-            a.append(f"- {sc} ({t['source']}): duration and offered rate are over the {t['sched_n']} scheduled rows; "
+            a.append(f"- {sc}: duration and offered rate are over the {t['sched_n']} scheduled rows; "
                      f"{t['other_batches']} row rerun later with -resume counts everywhere else.")
     b += ["",
           "- Percentages are over every row, one decimal. Succeeded is status `ok` (an answer, or a refusal to guess). "
@@ -384,9 +406,10 @@ NOT_FROM_RESULTS = """## Figures that don't come from results.csv
 - Given up apart from timed out: results.csv has one `timeout` status for both, so Table 2b's column is their sum.
   The split is in traces.jsonl (`given_up` on each request span) and in each load run's summary.json.
 - Peak queue length can't separate requests waiting from requests being served: results.csv has no column for it.
-- Rows set aside: data/runs/excluded.csv holds one eval-steady row (#035, scope `row`, Modern Standby) that is not
-  in results.csv, and one (#036, scope `latency`) kept out of the percentiles; the replay's
-  data/runs/standin-calibration/excluded.csv keeps #036's twin out of its percentiles too."""
+- Rows set aside: data/runs/excluded.csv holds one eval-steady row (#035, sent after its deadline because of
+  Modern Standby) that is in no results.csv, with the reason; its rerun is. The reasons for the two rows marked
+  `latency_excluded` (#036, sent 6.6 s late, and its replay twin) are in data/runs/excluded.csv and
+  data/runs/standin-calibration/excluded.csv."""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -396,22 +419,28 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--noretrieval", default="eval-noretrieval")
     ap.add_argument("--all", action="store_true", help="Tables 1, 2a, 2b and 3; run from the repository root")
     ap.add_argument("--probe", type=Path, default=Path("data/probe/probe.jsonl"))
+    ap.add_argument("--results", type=Path, default=RESULTS, help="the combined results.csv --all reads")
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     if args.all:
-        print("# Results tables\n\nGenerated by `python -I eval/make_tables.py --all`, from the files named under each table.\n")
+        rows, excluded = load_results(args.results)
+        if not rows:
+            print(f"{args.results} is missing or empty: run python -I eval/combine_results.py", file=sys.stderr)
+            return 1
+        print("# Results tables\n\nGenerated by `python -I eval/make_tables.py --all`. Tables 2a, 2b and 3 come from "
+              f"{args.results} alone; Table 1 from the probe log.\n")
         print(table1(args.probe) + "\n")
-        rows2 = []
-        for run, scenario in ROWS2:
-            rs, ex = load(Path(run))
-            rs = [r for r in rs if r["scenario"] == scenario]
+        rows2, settings = [], []
+        for scenario, source, label in ROWS2:
+            rs = [r for r in rows if r["scenario"] == scenario and r["source"] == source]
             if not rs:
-                print(f"(no {scenario} rows in {run}/results.csv yet)\n")
+                print(f"(no {scenario} rows from {source} in {args.results})\n")
                 continue
-            rows2.append((run, scenario, table2(rs, ex)))
-        print(render_table2(rows2) + "\n")
-        rows, excluded = load(args.run)
-        print("## " + render_table3(table3(rows, excluded, args.scenario), args.scenario) + "\n")
+            rows2.append((args.results.as_posix(), label, table2(rs, excluded)))
+            settings.append(settings_note(label, rs))
+        print(render_table2(rows2, settings) + "\n")
+        real = [r for r in rows if r["source"] == "real"]
+        print("## " + render_table3(table3(real, excluded, args.scenario), args.scenario + ", real") + "\n")
         print(NOT_FROM_RESULTS)
         return 0
     rows, excluded = load(args.run)

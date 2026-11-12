@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,14 @@ func TestAnswerPath(t *testing.T) {
 	// lands microseconds before verify starts, so allow that rounding.
 	if r.DraftFirstTokenMS == nil || *r.DraftFirstTokenMS > v.StartMS+0.01 || row[13] == "" {
 		t.Errorf("draft_first_token_ms %v (verify starts %.3f), column %q", r.DraftFirstTokenMS, v.StartMS, row[13])
+	}
+	// tokens_in and tokens_out split by model: understand and verify on 20b,
+	// decide and draft on 120b; the split sums to the totals.
+	col := func(name string) int { n, _ := strconv.Atoi(row[slices.Index(ResultsHeader, name)]); return n }
+	if col("tokens_in_120b")+col("tokens_in_20b") != r.TokensIn || col("tokens_out_120b")+col("tokens_out_20b") != r.TokensOut ||
+		col("tokens_in_120b") == 0 || col("tokens_in_20b") == 0 {
+		t.Errorf("token split %d+%d in, %d+%d out; totals %d, %d", col("tokens_in_120b"), col("tokens_in_20b"),
+			col("tokens_out_120b"), col("tokens_out_20b"), r.TokensIn, r.TokensOut)
 	}
 	if _, err := time.Parse("2006-01-02T15:04:05.000Z07:00", row[3]); err != nil {
 		t.Errorf("start_time %q: %v", row[3], err)

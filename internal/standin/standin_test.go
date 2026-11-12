@@ -197,8 +197,12 @@ func TestSlotsQueueFIFOAndDecodeSlows(t *testing.T) {
 		t.Fatalf("queue times %v ms: want each about one service time after the one before", queues)
 	}
 
-	// Decode slows as streams overlap: 100% per extra stream.
+	// Decode slows as streams overlap: 100% per extra stream. Real time, as
+	// above: at the default 0.2 a decode lasts about 150 ms, and on a busy
+	// machine (go test ./... runs packages in parallel) the four streams'
+	// starts spread enough that they barely overlap.
 	cfg = testConfig()
+	cfg.TimeScale = 1
 	cfg.Models[big].Load = Load{Slots: 8, SlowdownPerExtra: 1}
 	_, url = start(t, cfg, Replay{relay.CacheKey(req): recorded(strings.Repeat("y ", 200), "", 300, 200, 0)})
 	decode := func(n int) float64 {

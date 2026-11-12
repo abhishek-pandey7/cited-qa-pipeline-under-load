@@ -16,14 +16,24 @@ import (
 
 // ResultsHeader is the brief's columns in the brief's order, then
 // question_id; draft_first_token_ms (the first draft's first content token,
-// blank when there was no live draft), which shows what checking costs; and
-// degraded (true when the limit policy answered with its smaller setting).
+// blank when there was no live draft), which shows what checking costs;
+// degraded (true when the limit policy answered with its smaller setting);
+// and tokens_in and tokens_out split by model (ModelColumns), which are
+// priced differently. The split columns sum to tokens_in and tokens_out.
 var ResultsHeader = []string{"request_id", "scenario", "source", "start_time", "first_token_ms", "total_ms",
-	"status", "retries", "tokens_in", "tokens_out", "retrieval_setting", "answer_grade", "question_id", "draft_first_token_ms", "degraded"}
+	"status", "retries", "tokens_in", "tokens_out", "retrieval_setting", "answer_grade", "question_id", "draft_first_token_ms", "degraded",
+	"tokens_in_120b", "tokens_out_120b", "tokens_in_20b", "tokens_out_20b"}
+
+// ModelColumns are the models with token columns of their own in
+// results.csv (tokens_in_<suffix>, tokens_out_<suffix>). Config.Validate
+// refuses any other model, so the split always sums to the totals.
+var ModelColumns = []struct{ Model, Suffix string }{{"openai/gpt-oss-120b", "120b"}, {"openai/gpt-oss-20b", "20b"}}
 
 // added are the columns appended after the brief's, with the value an older
-// row gets when its file is migrated to the current header.
-var added = map[string]string{"question_id": "", "draft_first_token_ms": "", "degraded": "false"}
+// row gets when its file is migrated to the current header (blank: not
+// recorded; cmd/backfill fills the token split from the run's traces).
+var added = map[string]string{"question_id": "", "draft_first_token_ms": "", "degraded": "false",
+	"tokens_in_120b": "", "tokens_out_120b": "", "tokens_in_20b": "", "tokens_out_20b": ""}
 
 // IsEval mirrors eval/grading.py: scenarios named eval* are graded; every
 // other scenario is a load test, graded not_graded.
@@ -88,7 +98,7 @@ func (o *Outputs) Write(r *Result) error {
 		"question_id": r.QuestionID, "scenario": r.Scenario, "source": r.Source, "setting": r.Setting,
 		"arrival": r.Arrival.UTC().Format(time.RFC3339Nano), "status": r.Status,
 		"first_token_ms": r.FirstTokenMS, "draft_first_token_ms": r.DraftFirstTokenMS, "total_ms": r.TotalMS, "retries": r.Retries,
-		"tokens_in": r.TokensIn, "tokens_out": r.TokensOut, "calls": r.Calls, "cache_hits": r.CacheHits,
+		"tokens_in": r.TokensIn, "tokens_out": r.TokensOut, "model_tokens": r.ModelTokens, "calls": r.Calls, "cache_hits": r.CacheHits,
 		"decision": r.Decision, "rounds": r.Rounds, "parts_dropped": r.PartsDropped, "untracked_ms": r.UntrackedMS,
 		"send_lag_ms": r.SendLagMS, "replay_hits": r.ReplayHits, "replay_misses": r.ReplayMisses,
 		"degraded": r.Degraded, "intended_setting": r.IntendedSetting,
@@ -115,6 +125,10 @@ func (o *Outputs) Write(r *Result) error {
 	row := []string{r.RequestID, r.Scenario, r.Source, r.Arrival.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
 		ms1(r.FirstTokenMS), ms1(r.TotalMS), r.Status, strconv.Itoa(r.Retries),
 		strconv.Itoa(r.TokensIn), strconv.Itoa(r.TokensOut), r.Setting, grade, r.QuestionID, "", strconv.FormatBool(r.Degraded)}
+	for _, mc := range ModelColumns {
+		t := r.ModelTokens[mc.Model]
+		row = append(row, strconv.Itoa(t[0]), strconv.Itoa(t[1]))
+	}
 	if r.DraftFirstTokenMS != nil {
 		row[13] = ms1(*r.DraftFirstTokenMS)
 	}

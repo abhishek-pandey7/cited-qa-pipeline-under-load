@@ -61,6 +61,18 @@
     "openai/gpt-oss-120b": 200000,
     "openai/gpt-oss-20b": 200000
   },
+  "daily_need": {
+    "openai/gpt-oss-120b": {
+      "s512-ts-k5": 6377,
+      "s256-ts-k5": 4386,
+      "s512-ts-k3": 4172
+    },
+    "openai/gpt-oss-20b": {
+      "s512-ts-k5": 3343,
+      "s256-ts-k5": 2450,
+      "s512-ts-k3": 2347
+    }
+  },
   "notes": {
     "timeouts": "From data/probe/probe.jsonl: go run ./cmd/relay -derive-timeouts data/probe/probe.jsonl. A test fails if these drift from what the probe supports.",
     "retrieval.timeout_ms": "3 x the slowest of 18 timed tool runs (449 ms; 206-449 ms over s256/s512/s1024, Python start included), rounded up to 500 ms. Retried once: a retry costs ~0.3 s and no tokens.",
@@ -69,7 +81,8 @@
     "daily_tokens": "From the account's limits page (docs/budget.md); no header reports tokens per day. Used only to print the pre-run projection, never to pace.",
     "verify_context": "retrieved, not cited: a Q16 draft citing only the 6.1 passage (41.0) passes the number check, and a verify that saw only that passage would pass it too, never seeing the abstract's 41.8.",
     "degrade": "Limit policy (docs/policy.md). Before decide: if the call's wait on 120b's budget plus reserve_ms doesn't fit the request's deadline, s512-ts-k5 falls back to s256-ts-k5; if that doesn't fit either, the request is refused at once (rate_limited, 'try again in ...'). Why s256-ts-k5: in Table 3 it uses 28% fewer tokens per answer (4,250 vs 5,896) for 65.0% correct / 5.0% wrong against 75.0% / 0.0%.",
-    "degrade.reserve_ms": "p90 of the time from the decide call's start to the reply over the 45 answered eval-steady requests in data/runs/traces.jsonl (p50 2,162 ms, p90 3,348 ms, p95 4,417 ms, max 7,908 ms), rounded up to 3,500 ms: what the rest of a request needs once decide is admitted."
+    "degrade.reserve_ms": "p90 of the time from the decide call's start to the reply over the 45 answered eval-steady requests in data/runs/traces.jsonl (p50 2,162 ms, p90 3,348 ms, p95 4,417 ms, max 7,908 ms), rounded up to 3,500 ms: what the rest of a request needs once decide is admitted.",
+    "daily_need": "What a whole request is booked for on each model: the p90 over the real eval requests at each setting (20 each), from go run ./cmd/loadtest -daily-need s512-ts-k5,s256-ts-k5,s512-ts-k3 (loadtest.MeasureDailyNeed; a test fails if these drift). On 120b it is fitBudget's decide plus draft booking (draft with every passage), rebuilt from the eval's questions, parts and retrieval at the ratios and completion sizes those requests measured: at s512-ts-k5 mean 5,278, max 6,714, against 3,501 actually used. On 20b it is understand plus verify, booked the same way. Used only after a tokens-per-day 429 has said how much of the day is used: a request is refused before understand until this fits, and the budget reply names that time (docs/policy.md). Retrieval off (none) has no entry and falls back to the 429's retry-after."
   },
   "degrade": {
     "from": "s512-ts-k5",

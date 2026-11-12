@@ -6,6 +6,7 @@
 //	go run ./cmd/loadtest -smoke 10                   # the first 10 arrivals of each, in data/runs/load/smoke/<name>/
 //	go run ./cmd/loadtest                             # every scenario in full, in data/runs/load/<name>/
 //	go run ./cmd/loadtest -scenarios steady,burst     # some of them
+//	go run ./cmd/loadtest -daily-need s512-ts-k5      # config daily_need, measured from the real eval runs
 //
 // Scenarios run in parallel; each has its own stand-in (own limits, slots and
 // counters) and its own out dir.
@@ -16,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 
 	"the-relay/internal/awake"
 	"the-relay/internal/loadtest"
+	"the-relay/internal/relay"
 	"the-relay/internal/standin"
 )
 
@@ -37,14 +40,54 @@ func main() {
 		plan      = flag.Bool("plan", false, "print capacity and plans, then exit")
 		smoke     = flag.Int("smoke", 0, "run only the first N arrivals of each scenario")
 		outRoot   = flag.String("out", "data/runs/load", "out root: <root>/<name>, or <root>/smoke/<name> with -smoke")
+		need      = flag.String("daily-need", "", "print config daily_need at these settings (comma-separated), measured from the real eval runs in -need-traces, then exit")
+		needFrom  = flag.String("need-traces", "data/runs", "run directory with the real eval's traces.jsonl and answers.jsonl")
 	)
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if *need != "" {
+		if err := printDailyNeed(ctx, os.Stdout, *relayCfg, *needFrom, *need); err != nil {
+			fmt.Fprintln(os.Stderr, "loadtest:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(ctx, os.Stdout, *cfgPath, *relayCfg, *standCfg, *questions, *names, *outRoot, *plan, *smoke); err != nil {
 		fmt.Fprintln(os.Stderr, "loadtest:", err)
 		os.Exit(1)
 	}
+}
+
+// printDailyNeed measures daily_need at each setting (loadtest.MeasureDailyNeed).
+func printDailyNeed(ctx context.Context, out io.Writer, relayCfg, dir, settings string) error {
+	cfg, err := relay.LoadConfig(relayCfg)
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Split(settings, ",") {
+		s, err := relay.ParseSetting(strings.TrimSpace(name), cfg.Retrieval.IndexRoot)
+		if err != nil {
+			return err
+		}
+		retr := &relay.ToolRetriever{Command: cfg.Retrieval.Command, Setting: s}
+		d, err := loadtest.MeasureDailyNeed(ctx, filepath.Join(dir, "traces.jsonl"), filepath.Join(dir, "answers.jsonl"), s.Name, cfg.Models, retr)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, d)
+		fmt.Fprintf(out, "  ratios %v, mean completions %v\n", rounded(d.Ratio, 3), rounded(d.OutMean, 0))
+	}
+	return nil
+}
+
+func rounded(m map[string]float64, digits int) map[string]float64 {
+	p := math.Pow(10, float64(digits))
+	out := map[string]float64{}
+	for k, v := range m {
+		out[k] = math.Round(v*p) / p
+	}
+	return out
 }
 
 func run(ctx context.Context, out io.Writer, cfgPath, relayCfg, standCfg, questions, names, outRoot string, planOnly bool, smoke int) error {

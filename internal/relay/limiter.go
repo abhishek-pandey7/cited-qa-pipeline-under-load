@@ -21,6 +21,9 @@ import (
 //     as a bucket that refills at limit/60 per second;
 //   - the daily request budget from x-ratelimit-remaining-requests and
 //     -reset-requests, and daily 429s (TPD has no header);
+//   - after a tokens-per-day 429 whose body says "Limit L, Used U", the daily
+//     tokens left: U refilled continuously at L/86,400 a second, plus every
+//     token used since (DailyFits; docs/policy.md);
 //   - retry-after on a 429;
 //   - the per-minute request limit, which no header carries, from the
 //     "(RPM): Limit N" text of a 429 body.
@@ -45,8 +48,18 @@ type budget struct {
 	sends []time.Time // granted send times inside the last minute, sorted; may be in the future
 
 	blockedUntil time.Time // retry-after
-	dailyUntil   time.Time
+	dailyUntil   time.Time // a daily 429's retry-after or reset (RPD, or a TPD body without Used): blocks every call
 	dailyKind    string
+
+	// The daily token budget, modelled once a TPD 429 has said how much is
+	// used (0: not known; Groq reports no tokens-per-day remaining on
+	// successful calls). dayGate is a refusal before decide: new requests
+	// are refused until then. Neither blocks a call already admitted.
+	dayLimit int
+	dayUsed  float64 // at dayAt
+	dayAt    time.Time
+	dayGate  time.Time
+	dayRetry time.Time // the TPD 429's retry-after: the gate for a need of 0 (no mean configured)
 
 	ratio     float64            // real prompt tokens per chars/4 estimate, all steps; 0 = not seen yet
 	stepRatio map[string]float64 // the same per step: steps' prompts differ in shape (JSON, passages)
@@ -68,14 +81,22 @@ type Grant struct {
 	ready       time.Time // a hold's turn: when the debt through its tokens is repaid
 }
 
-// DailyBudgetError: the model's daily budget is spent until Until.
+// DailyBudgetError: the model's daily budget is spent until Until. With a
+// modelled budget, Need is the tokens asked for and Left what was left.
 type DailyBudgetError struct {
 	Model, Kind string
 	Until       time.Time
+	Need        int
+	Left        float64
+	Modelled    bool
 }
 
 func (e *DailyBudgetError) Error() string {
-	return fmt.Sprintf("%s daily budget (%s) spent until %s", e.Model, e.Kind, e.Until.UTC().Format(time.RFC3339))
+	s := fmt.Sprintf("%s daily budget (%s) spent until %s", e.Model, e.Kind, e.Until.UTC().Format(time.RFC3339))
+	if e.Modelled {
+		s += fmt.Sprintf(": %d tokens needed, about %.0f left", e.Need, e.Left)
+	}
+	return s
 }
 
 // LimitWaitError: the call could only go after the request's deadline, so
@@ -346,7 +367,12 @@ func (l *Limiter) refundLocked(b *budget, g *Grant) {
 
 var (
 	limitInBodyRe = regexp.MustCompile(`\((?:RPM|RPD|TPM|TPD)\):\s*Limit\s+(\d+)`)
-	tryAgainRe    = regexp.MustCompile(`(?i)try again in\s+([0-9hms.]+?)\.?(?:\s|"|$)`)
+	// A tokens-per-day 429's "(TPD): Limit L, Used U", which the stand-in
+	// copies. ASSUMPTION: the probe never drew a real TPD 429; the wording is
+	// taken from the real per-minute request 429s it did draw ("(RPM): Limit
+	// L, Used U, Requested R"). Other wording falls back to retry-after.
+	dayUsedRe  = regexp.MustCompile(`\(TPD\):\s*Limit\s+(\d+),\s*Used\s+(\d+)`)
+	tryAgainRe = regexp.MustCompile(`(?i)try again in\s+([0-9hms.]+?)\.?(?:\s|"|$)`)
 )
 
 // Observe updates the model's budgets from a call's response.
@@ -418,6 +444,22 @@ func (l *Limiter) observe(g *Grant, rec *groq.Record, keep bool) {
 		}
 		g.take = 0
 	}
+	// Count what the call used against the modelled daily budget: its usage,
+	// or its booking if it was charged but reported none (a cut stream).
+	if b.dayLimit > 0 && !keep {
+		spent := took
+		switch {
+		case hasUsage:
+			spent = float64(usage.PromptTokens + usage.CompletionTokens)
+			if c, ok := usage.CachedTokens(); ok {
+				spent -= float64(c)
+			}
+		case rec.Status == http.StatusTooManyRequests || rec.Status == http.StatusRequestEntityTooLarge:
+			spent = 0
+		}
+		b.dayRefill(now)
+		b.dayUsed += spent
+	}
 	if hasUsage {
 		if g.promptEst > 0 && usage.PromptTokens > 0 {
 			r := float64(usage.PromptTokens) / float64(g.promptEst)
@@ -460,6 +502,14 @@ func (l *Limiter) observe(g *Grant, rec *groq.Record, keep bool) {
 		if !hasRA {
 			d = tryAgainIn(rec)
 		}
+		if m := dayUsedRe.FindStringSubmatch(groq.ErrorMessage(rec)); m != nil && rec.LimitKind == "TPD" {
+			lim, _ := strconv.Atoi(m[1])
+			used, _ := strconv.Atoi(m[2])
+			if lim > 0 {
+				b.dayLimit, b.dayUsed, b.dayAt, b.dayRetry = lim, float64(used), now, now.Add(d)
+				return
+			}
+		}
 		if rec.LimitKind == "RPD" {
 			if rr, ok := groq.HeaderDuration(h, "x-ratelimit-reset-requests"); ok && rr > d {
 				d = rr
@@ -480,6 +530,63 @@ func (l *Limiter) observe(g *Grant, rec *groq.Record, keep bool) {
 	if rec.LimitKind == "TPM" {
 		b.refill(now)
 		b.level = min(b.level, 0)
+	}
+}
+
+func (b *budget) dayRate() float64 { return float64(b.dayLimit) / 86400 }
+
+// dayRefill brings dayUsed to now: the provider is taken to give tokens back
+// continuously, Limit over 24 h (the stand-in does; ASSUMPTION for Groq).
+func (b *budget) dayRefill(now time.Time) {
+	if now.After(b.dayAt) {
+		b.dayUsed = max(0, b.dayUsed-b.dayRate()*now.Sub(b.dayAt).Seconds())
+		b.dayAt = now
+	}
+}
+
+// DailyFits returns a *DailyBudgetError if need more tokens on model would
+// not fit its daily budget now: while a daily 429's retry-after is in force;
+// or, once a TPD 429 has said how much is used, until the modelled budget
+// has room for need (Until is when it will), counting calls booked and not
+// yet settled; or before a refusal's gate (GateDaily). A need of 0 (no mean
+// configured) waits for the 429's retry-after instead. It reserves nothing.
+func (l *Limiter) DailyFits(model string, need int) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.budgetLocked(model)
+	now := l.now()
+	if now.Before(b.dailyUntil) {
+		return &DailyBudgetError{Model: model, Kind: b.dailyKind, Until: b.dailyUntil}
+	}
+	if b.dayLimit <= 0 {
+		return nil
+	}
+	b.dayRefill(now)
+	left := float64(b.dayLimit) - b.dayUsed - b.outstanding
+	until := now
+	if short := float64(need) - left; short > 0 {
+		until = now.Add(time.Duration(math.Ceil(short / b.dayRate() * float64(time.Second))))
+	}
+	if b.dayGate.After(until) {
+		until = b.dayGate
+	}
+	if need <= 0 && b.dayRetry.After(until) {
+		until = b.dayRetry
+	}
+	if !until.After(now) {
+		return nil
+	}
+	return &DailyBudgetError{Model: model, Kind: "TPD", Until: until, Need: need, Left: left, Modelled: true}
+}
+
+// GateDaily refuses new requests on model until t: a request refused before
+// decide sets it, so the ones after it are told the same time before they
+// spend anything, instead of each spending an understand call to learn it.
+func (l *Limiter) GateDaily(model string, t time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b := l.budgetLocked(model); t.After(b.dayGate) {
+		b.dayGate = t
 	}
 }
 
@@ -572,6 +679,9 @@ type Snapshot struct {
 	Ratio      float64
 
 	Outstanding float64 // tokens booked for calls (and holds) not yet observed
+
+	DayLimit int     // the daily token budget, once a TPD 429 has stated it
+	DayUsed  float64 // modelled tokens used today, now
 }
 
 func (l *Limiter) Snapshot(model string) Snapshot {
@@ -580,9 +690,14 @@ func (l *Limiter) Snapshot(model string) Snapshot {
 	b := l.budgetLocked(model)
 	now := l.now()
 	b.refill(now)
-	return Snapshot{TokLimit: b.tokLimit, Level: b.level, RPM: b.rpm,
+	s := Snapshot{TokLimit: b.tokLimit, Level: b.level, RPM: b.rpm,
 		BlockedFor: max(0, b.blockedUntil.Sub(now)), DailyFor: max(0, b.dailyUntil.Sub(now)), Ratio: b.ratio,
 		Outstanding: b.outstanding}
+	if b.dayLimit > 0 {
+		b.dayRefill(now)
+		s.DayLimit, s.DayUsed = b.dayLimit, b.dayUsed
+	}
+	return s
 }
 
 func ewma(prev, v float64) float64 {

@@ -53,8 +53,9 @@ type Result struct {
 	// when no draft was made or it came from the cache (no real timing).
 	DraftFirstTokenMS   *float64
 	Status              string
-	Retries             int // model calls and tool runs sent again; redrafts are not retries
-	TokensIn, TokensOut int // reported usage over every model call, cache hits included
+	Retries             int               // model calls and tool runs sent again; redrafts are not retries
+	TokensIn, TokensOut int               // reported usage over every model call, cache hits included
+	ModelTokens         map[string][2]int // the same by model: prompt, completion
 	Calls, CacheHits    int
 	Reply               string
 	Citations           []Citation
@@ -240,12 +241,16 @@ func (rs *run) answer(ctx context.Context, q Question) *Result {
 		}
 	}()
 	// Spend nothing on an answer that can't be finished: if a required
-	// model's daily budget is gone, say so now. understand is optional.
+	// model's daily budget has no room for a whole request (its daily_need at
+	// this setting, the p90 booking), say so now. understand is optional.
+	seen := map[string]bool{}
 	for _, s := range []string{StepDecide, StepDraft, StepVerify} {
-		if s == StepVerify && rs.p.cfg.OnVerifyUnavailable == "send_unverified" {
+		m := rs.p.cfg.Models.For(s)
+		if seen[m] || (s == StepVerify && rs.p.cfg.OnVerifyUnavailable == "send_unverified") {
 			continue
 		}
-		if err := rs.p.lim.DailyBlocked(rs.p.cfg.Models.For(s)); err != nil {
+		seen[m] = true
+		if err := rs.p.lim.DailyFits(m, rs.dailyNeed(m)); err != nil {
 			return rs.fail(err)
 		}
 	}
@@ -438,16 +443,33 @@ func (rs *run) fitBudget(ctx context.Context, question string, parts []string, c
 	reserve := time.Duration(p.cfg.Degrade.ReserveMS) * time.Millisecond
 	check := func(setting string, cs []Chunk) (time.Duration, time.Duration, error) {
 		sp := rs.tr.start(KindLocal, "policy")
-		need := p.lim.Need(model, StepDecide, groq.EstimateTokens(decideMessages(question, parts, cs)), maxOut)
+		decEst, est := BookingPromptEstimates(question, parts, cs)
+		need := p.lim.Need(model, StepDecide, decEst, maxOut)
 		needs := []int{need}
 		attrs := map[string]any{"setting": setting, "need_tokens": need}
 		rs.holdFor = nil
 		if draftToo {
-			est := groq.EstimateTokens(draftMessages(question, nil, cs, "", nil))
 			dn := p.lim.Need(model, StepDraft, est, draftMax)
 			needs = append(needs, dn)
 			attrs["need_tokens"], attrs["decide_tokens"], attrs["draft_tokens"] = need+dn, need, dn
 			rs.holdFor = &HoldSpec{Step: StepDraft, PromptEst: est, MaxOut: draftMax}
+		}
+		// The daily budget, if a daily 429 has said how much is used, must
+		// hold decide and draft both: no request spends decide's tokens and
+		// is then refused at draft. A refusal gates the requests after it.
+		total := 0
+		for _, n := range needs {
+			total += n
+		}
+		if err := p.lim.DailyFits(model, total); err != nil {
+			var d *DailyBudgetError
+			if errors.As(err, &d) && d.Modelled {
+				p.lim.GateDaily(model, d.Until)
+				attrs["daily_left"] = math.Round(d.Left)
+			}
+			attrs["decision"], attrs["error"] = "daily budget spent", err.Error()
+			sp.end(attrs)
+			return 0, 0, err
 		}
 		wait, err := p.lim.Wait(model, needs...)
 		left := time.Until(rs.deadline(ctx)) - reserve
@@ -491,6 +513,20 @@ func (rs *run) fitBudget(ctx context.Context, question string, parts []string, c
 	}
 	rs.holdFor = nil
 	return nil, &LimitWaitError{Model: model, Reason: "tpm", Wait: best}
+}
+
+// BookingPromptEstimates are fitBudget's chars/4 prompt estimates for a
+// request's decide call and its draft (with every passage: before decide
+// there are no claims yet). The limiter turns them into bookings with its
+// learned ratios; loadtest.MeasureDailyNeed uses the same function offline.
+func BookingPromptEstimates(question string, parts []string, chunks []Chunk) (decide, draft int) {
+	return groq.EstimateTokens(decideMessages(question, parts, chunks)), groq.EstimateTokens(draftMessages(question, nil, chunks, "", nil))
+}
+
+// dailyNeed is the tokens a whole request is booked for on model at the
+// request's intended setting (config daily_need), or 0 if not configured.
+func (rs *run) dailyNeed(model string) int {
+	return rs.p.cfg.DailyNeed[model][rs.res.IntendedSetting]
 }
 
 // deadline is the request's deadline (the context always has one in Run).
@@ -752,7 +788,19 @@ func (rs *run) call(ctx context.Context, step string, round int, msgs []groq.Mes
 			ra = tryAgainIn(rec)
 		}
 		if class == classDaily {
+			// When a whole answer fits again, if the 429 said how much of the
+			// day is used; else its retry-after (when this one call would fit).
+			// The request ends here, so its draft hold (if decide got the 429)
+			// goes back first and doesn't count against its own reply's time.
 			cerr.Until = p.now().Add(ra)
+			if rs.held != nil {
+				p.lim.Release(rs.held)
+				rs.held = nil
+			}
+			var d *DailyBudgetError
+			if errors.As(p.lim.DailyFits(req.Model, rs.dailyNeed(req.Model)), &d) && d.Modelled {
+				cerr.Until = d.Until
+			}
 		}
 		// Without a retry, a kept booking goes back: nothing was charged.
 		giveBack := func() {
@@ -797,6 +845,12 @@ func (rs *run) count(rec *groq.Record) {
 	if u, ok := rec.ParsedUsage(); ok {
 		rs.res.TokensIn += u.PromptTokens
 		rs.res.TokensOut += u.CompletionTokens
+		if rs.res.ModelTokens == nil {
+			rs.res.ModelTokens = map[string][2]int{}
+		}
+		t := rs.res.ModelTokens[rec.Model]
+		t[0], t[1] = t[0]+u.PromptTokens, t[1]+u.CompletionTokens
+		rs.res.ModelTokens[rec.Model] = t
 	}
 }
 
