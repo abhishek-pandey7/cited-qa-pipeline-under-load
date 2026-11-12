@@ -1,0 +1,4 @@
+burst (daily limit off): 100 requests: given_up 4, ok 69, rate_limited 27; degraded 9, dropped 27, budget replies 0, given up 4, retries 0, replay misses 0
+    total_ms p50 2434 p95 15433 p99 24729 (ok only: p50 2816 p95 22508); peak in flight 3; ran 59.0 min; max send lag 8.2 ms, max untracked 2.0 ms
+    tokens 406986 (4070 per request, 5898 per ok answer); on requests whose person left: 7281 reported + about 2021 cut mid-call; stand-in charged 1939 on streams the client closed
+    memory while it ran (runner, all scenarios running then): peak heap 21.6 MB, sys 39.0 MB; least free system memory 3519 MB; up to 0 retrieval processes

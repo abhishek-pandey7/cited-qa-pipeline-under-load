@@ -1,0 +1,17 @@
+{
+  "client_closed": 0,
+  "client_closed_tokens": 0,
+  "faults": {},
+  "limits": {},
+  "replay_by_source": {
+    "trace": 370
+  },
+  "replay_hits": 370,
+  "replay_misses": 0,
+  "requests": 370,
+  "status": {
+    "200": 370
+  },
+  "streams_completed": 370,
+  "streams_started": 370
+}
