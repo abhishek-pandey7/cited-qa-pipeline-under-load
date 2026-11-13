@@ -95,8 +95,18 @@ My least certain assumption is how the daily token budget refills. No call reach
 
 ## Your feedback on Vaani
 
-(to be written by me)
+What I liked about Vaani was the feature of switching between languages and dialects mid call. In India, callers very frequently move from English to Hindi, sometimes even within the same sentence. Because of this, a lot of voice bots break there. I have worked on a voice agent system earlier, so I could relate to this problem. When a speaker speaks and a translator follows, the voice bots tend to get confused, which impacts the user experience. Maybe, one thing would be to add what languages and features are supported with a sample call that switches languages, so that a buyer could hear it working.
 
 ## How I worked with the assistant
 
-(to be written by me)
+I built this with Claude Code. I used only one session to build and run everything. I checked each result against the raw data before accepting. 
+Three prompts that mattered the most (which can be seen in the chat history):
+1. "Plan my API budget before any real calls. Nothing has been spent yet…" - The daily limit is shared by everything so planning first kept the probe and eval run inside it.
+2.  "Write a streaming probe for Groq's OpenAI-compatible chat API in Go… For every call, append one raw JSONL line to probe.jsonl…" - It produced Table 1 and the #86/#87 finding that a retry works at exactly the retry-after and not before.
+3. "Make the retry pair a real pair. Faults and timing samples come from one shared random stream… which is why retries-on drew 28 503s against 16…" - Without it, heading 6's case couldn't be pinned on retrying.
+
+One thing it got wrong that I caught - The "per-minute limit halved" scenario also halved the daily budget, against the brief. I caught it by sorting halved's 21 rate-limited replies: 19 were "used up today" replies, not per-minute drops.
+
+One decision where I overruled it - When low memory killed the runs, it proposed rerunning only the four stopped scenarios. I had all seven rerun, so every row in Table 2a comes from the same code.
+
+What is distinctly mine: the Go backend's design. I chose Go and specified each part in the prompts above (the pipeline's steps and budgets, the probe's tests, the stand-in's behaviour, the limit and retry rules); Claude wrote the code to those specs, and I checked every result against the raw data. 
