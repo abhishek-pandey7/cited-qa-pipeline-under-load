@@ -1,4 +1,4 @@
-# The Relay
+# Cited QA Pipeline Under Load
 
 Vaani ML Engineering Intern assignment: a multi-step, cited question-answering pipeline over three arXiv papers, measured against Groq's free tier and a stand-in model service under several load shapes.
 
